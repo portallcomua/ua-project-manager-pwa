@@ -738,3 +738,15 @@ export async function pollMailingProgress(
   }
   return mergeCampaigns(res.data.campaigns, localCampaigns);
 }
+
+
+/** Register an authenticated Android device for UA Project Manager push alerts. */
+export async function registerPushDevice(creds: WpCredentials, token: string): Promise<boolean> {
+  const response = await wpRequest<{ success?: boolean; registered?: boolean }>(
+    creds,
+    '/wp-json/uapm/v1/push/register',
+    'POST',
+    { token, platform: 'android' },
+  );
+  return response.ok && Boolean(response.data?.registered);
+}
