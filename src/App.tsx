@@ -142,6 +142,25 @@ export function App() {
     };
   }, [performSync]);
 
+  // Register Android FCM notifications after the saved WordPress connection is ready.
+  useEffect(() => {
+    const credentials = data.credentials;
+    if (!hydrated || !credentials) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void import('./lib/pushNotifications').then(async ({ registerNativePush }) => {
+      const cleanup = await registerNativePush(credentials);
+      if (active) stop = cleanup;
+      else cleanup();
+    }).catch((error) => {
+      console.warn('UA Project Manager push setup failed', error);
+    });
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [hydrated, data.credentials?.siteUrl, data.credentials?.username, data.credentials?.appPassword]);
+
   // Trigger automatic sync immediately when internet returns
   useEffect(() => {
     const wasOffline = !prevOnlineRef.current;
