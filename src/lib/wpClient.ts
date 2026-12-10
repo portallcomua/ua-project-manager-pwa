@@ -89,17 +89,24 @@ async function wpRequest<T>(
       } catch {
         parsed = null;
       }
-      const errObj = parsed as { message?: string } | null;
-      return {
-        ok: proxyRes.ok,
-        status: proxyRes.status,
-        data: parsed,
-        errorText: proxyRes.ok
-          ? ''
-          : errObj?.message || text.slice(0, 220) || `HTTP ${proxyRes.status}`,
-      };
+      // A standalone PWA may receive the app's HTML shell (HTTP 200) for
+      // this relative proxy URL. Only accept a real JSON proxy response;
+      // otherwise continue with the direct WordPress REST request.
+      if (parsed !== null) {
+        const errObj = parsed as { message?: string } | null;
+        return {
+          ok: proxyRes.ok,
+          status: proxyRes.status,
+          data: parsed,
+          errorText: proxyRes.ok
+            ? ''
+            : errObj?.message || text.slice(0, 220) || `HTTP ${proxyRes.status}`,
+        };
+      }
+      shouldFallbackDirect = true;
+    } else {
+      shouldFallbackDirect = true;
     }
-    shouldFallbackDirect = true;
   } catch {
     shouldFallbackDirect = true;
   }
