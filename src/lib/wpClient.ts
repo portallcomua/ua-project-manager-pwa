@@ -261,17 +261,18 @@ function mergeProjects(serverRows: Array<Record<string, unknown>> | undefined, l
 }
 
 function mergePayments(serverRows: Array<Record<string, unknown>> | undefined, localRows: PaymentItem[]): PaymentItem[] {
-  const byId = new Map<number, PaymentItem>();
+  const byId = new Map<string, PaymentItem>();
   const dirtyUnsynced: PaymentItem[] = [];
   for (const p of localRows) {
     if (p.dirty && !p.id) dirtyUnsynced.push(p);
-    else if (p.id) byId.set(p.id, p);
+    else if (p.id) byId.set(`${p.source ?? 'uapm_payment'}:${p.id}`, p);
   }
 
   const merged: PaymentItem[] = [];
   for (const row of serverRows ?? []) {
     const id = Number(row.id ?? 0);
-    const prev = id ? byId.get(id) : undefined;
+    const source = String(row.source ?? 'uapm_payment') === 'upb_license' ? 'upb_license' : 'uapm_payment';
+    const prev = id ? byId.get(`${source}:${id}`) : undefined;
     if (prev?.dirty) {
       merged.push(prev);
       continue;
@@ -285,8 +286,9 @@ function mergePayments(serverRows: Array<Record<string, unknown>> | undefined, l
           : 'other';
 
     merged.push({
-      localId: prev?.localId || `srv-pay-${id}`,
+      localId: prev?.localId || `srv-pay-${source}-${id}`,
       id,
+      source,
       project_id: Number(row.project_id ?? 0),
       project_name: row.project_name ? String(row.project_name) : prev?.project_name,
       method,
@@ -555,6 +557,7 @@ export async function runFullSync(
       payments: dirtyPayments.map((p) => ({
         server_id: p.id,
         id: p.id,
+        source: p.source ?? 'uapm_payment',
         project_id: p.project_id,
         method: p.method,
         customer_email: p.customer_email,
