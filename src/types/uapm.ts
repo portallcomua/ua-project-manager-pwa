@@ -162,7 +162,7 @@ export interface SyncStatusState {
   lastSyncTrigger: 'auto' | 'manual' | 'initial' | null;
 }
 
-export type SmsGatewayProvider = 'turbosms' | 'smsfly' | 'alphasms';
+export type SmsGatewayProvider = 'turbosms' | 'smsfly';
 
 export interface SmsAlertSettings {
   enabled: boolean;
