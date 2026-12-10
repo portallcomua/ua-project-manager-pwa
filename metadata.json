@@ -1,0 +1,6 @@
+{
+  "name": "UA Plugins Release Center",
+  "description": "Центр релізів, ZIP-архівів, Git-патчів та безпечної міграції для UA Project Manager v1.2.4, Voice ADD for WooCommerce PRO v3.4.6 та Voice ADD for HivePress PRO v3.4.0.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

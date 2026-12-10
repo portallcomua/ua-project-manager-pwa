@@ -1,0 +1,492 @@
+diff --git a/.github/workflows/auto-release.yml b/.github/workflows/auto-release.yml
+index 1db1138..518ac31 100644
+--- a/.github/workflows/auto-release.yml
++++ b/.github/workflows/auto-release.yml
+@@ -7,7 +7,7 @@ on:
+     paths:
+       - "voice-add-woocommerce.php"
+       - "**/*.php"
+-      - "assets/*.js"
++      - "assets/**"
+       - ".github/workflows/auto-release.yml"
+ 
+ permissions:
+@@ -50,7 +50,9 @@ jobs:
+           rsync -a ./ "$PACKAGE_ROOT/voice-add-woocommerce/" \
+             --exclude='.git/' \
+             --exclude='.github/'
++          HEADER_VER="$(sed -n 's/^[[:space:]]*\* Version:[[:space:]]*//p' voice-add-woocommerce.php | head -n 1 | tr -d '\r')"
+           (cd "$PACKAGE_ROOT" && zip -qr "$GITHUB_WORKSPACE/voice-add-woocommerce.zip" voice-add-woocommerce)
++          cp "$GITHUB_WORKSPACE/voice-add-woocommerce.zip" "$GITHUB_WORKSPACE/voice-add-woocommerce-${HEADER_VER}.zip"
+           test -s "$GITHUB_WORKSPACE/voice-add-woocommerce.zip"
+ 
+       - name: Validate version and publish ZIP to release
+@@ -98,5 +100,5 @@ jobs:
+               --generate-notes
+           fi
+ 
+-          gh release upload "$NEW_TAG" voice-add-woocommerce.zip --clobber
++          gh release upload "$NEW_TAG" voice-add-woocommerce.zip "voice-add-woocommerce-${HEADER_VERSION}.zip" --clobber
+           echo "Published installable ZIP for $NEW_TAG"
+diff --git a/assets/app.js b/assets/app.js
+index 519c6e3..4e6be19 100644
+--- a/assets/app.js
++++ b/assets/app.js
+@@ -239,7 +239,7 @@
+ 	}
+ 
+ 	if (!SR) {
+-		mic.addEventListener('click', function () { alert(S.noSpeech); });
++		mic.addEventListener('click', function () { say(msg, '⚠️ ' + esc(S.noSpeech), 'is-err'); });
+ 	} else {
+ 		rec = new SR();
+ 		rec.lang = C.lang;
+@@ -268,7 +268,7 @@
+ 		};
+ 		rec.onerror = function (e) {
+ 			if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+-				listening = false; micUI(false); alert(S.noSpeech);
++				listening = false; micUI(false); say(msg, '⚠️ ' + esc(S.noSpeech), 'is-err');
+ 			}
+ 		};
+ 		mic.addEventListener('click', function () {
+@@ -298,13 +298,17 @@
+ 	}
+ 
+ 	/* ---------- Фото ---------- */
+-	var cam = $('va_cam'), gal = $('va_gal'), bgWrap = $('va_bg_wrap');
+-
+-	if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+-		navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+-			.then(function (s) { cam.srcObject = s; })
+-			.catch(function () { cam.style.display = 'none'; });
+-	} else { cam.style.display = 'none'; }
++	var cam = $('va_cam'), gal = $('va_gal'), bgWrap = $('va_bg_wrap'), camStream = null, camStarting = false;
++	cam.style.display = 'none';
++	function stopCamera() {
++		if (camStream) {
++			camStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
++			camStream = null;
++		}
++		cam.srcObject = null;
++		cam.style.display = 'none';
++	}
++	window.addEventListener('beforeunload', stopCamera);
+ 
+ 	function shrink(source, w, h, cb) {
+ 		var max = 1600, k = Math.min(1, max / Math.max(w, h));
+@@ -329,8 +333,28 @@
+ 	}
+ 
+ 	$('va_photo').addEventListener('click', function () {
+-		if (cam.videoWidth) { shrink(cam, cam.videoWidth, cam.videoHeight, addPhoto); }
+-		else { $('va_files').click(); }
++		if (cam.videoWidth && camStream) {
++			shrink(cam, cam.videoWidth, cam.videoHeight, addPhoto);
++			return;
++		}
++		if (camStarting) { return; }
++		if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
++			camStarting = true;
++			navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
++				.then(function (s) {
++					camStarting = false;
++					camStream = s;
++					cam.srcObject = s;
++					cam.style.display = 'block';
++				})
++				.catch(function () {
++					camStarting = false;
++					cam.style.display = 'none';
++					$('va_files').click();
++				});
++		} else {
++			$('va_files').click();
++		}
+ 	});
+ 	$('va_file').addEventListener('click', function () { $('va_files').click(); });
+ 	$('va_files').addEventListener('change', function () {
+@@ -356,7 +380,7 @@
+ 		return fetch(C.ajax, { method: 'POST', credentials: 'same-origin', body: fd }).then(function (r) { return r.json(); });
+ 	}
+ 	function say(el, html, cls) { el.className = 'va-msg ' + (cls || ''); el.innerHTML = html; }
+-	function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
++	function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+ 
+ 	/* ---------- Збереження ---------- */
+ 	var btnSave = $('va_save');
+diff --git a/includes/common.php b/includes/common.php
+index 82fc8d6..821f18f 100644
+--- a/includes/common.php
++++ b/includes/common.php
+@@ -39,9 +39,13 @@ class VAWC_Updater {
+ 		$this->slug     = dirname( $this->basename );
+ 		$this->repo     = $repo;
+ 		$this->version  = $version;
++		add_filter( 'update_plugins_github.com', array( $this, 'update_uri' ), 10, 4 );
+ 		add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'check' ) );
+ 		add_filter( 'plugins_api', array( $this, 'info' ), 10, 3 );
+ 		add_filter( 'upgrader_source_selection', array( $this, 'fix_dir' ), 10, 4 );
++		add_action( 'upgrader_process_complete', array( $this, 'on_upgrade' ), 10, 2 );
++		add_filter( 'plugin_row_meta', array( $this, 'row_meta' ), 10, 2 );
++		add_action( 'admin_init', array( $this, 'maybe_manual_check' ) );
+ 	}
+ 
+ 	private function key() { return 'vawc_gh_' . md5( $this->repo ); }
+@@ -103,7 +107,7 @@ class VAWC_Updater {
+ 				}
+ 				$api_error = 'GitHub API не повернув ZIP-архів релізу.';
+ 			} else {
+-				$api_json = 200 === $api_code ? json_decode( wp_remote_retrieve_body( $api ) ) : null;
++				$api_json = json_decode( wp_remote_retrieve_body( $api ) );
+ 				$api_error = ( $api_json && ! empty( $api_json->message ) )
+ 					? 'GitHub API HTTP ' . $api_code . ': ' . sanitize_text_field( $api_json->message )
+ 					: 'GitHub API HTTP ' . $api_code;
+@@ -201,8 +205,57 @@ class VAWC_Updater {
+ 		);
+ 	}
+ 
++	public function update_uri( $update, $plugin_data, $plugin_file, $locales ) {
++		if ( $plugin_file !== $this->basename ) {
++			return $update;
++		}
++		$r = $this->remote();
++		if ( ! $r || empty( $r->zip ) || ! version_compare( $this->version, $r->version, '<' ) ) {
++			return false;
++		}
++		return array(
++			'slug'    => $this->slug,
++			'version' => $r->version,
++			'url'     => $r->url,
++			'package' => $r->zip,
++		);
++	}
++
++	public function on_upgrade( $upgrader, $options ) {
++		if ( ! empty( $options['action'] ) && 'update' === $options['action'] && ( ! isset( $options['type'] ) || 'plugin' === $options['type'] ) ) {
++			$this->flush();
++			delete_site_transient( 'update_plugins' );
++		}
++	}
++
++	public function row_meta( $links, $file ) {
++		if ( $file === $this->basename && current_user_can( 'update_plugins' ) ) {
++			$url = wp_nonce_url( admin_url( 'plugins.php?vawc_check_update=1' ), 'vawc_check_update_row' );
++			$links[] = '<a href="' . esc_url( $url ) . '">' . esc_html( vawc_t( 'Перевірити оновлення', 'Check for updates' ) ) . '</a>';
++		}
++		return $links;
++	}
++
++	public function maybe_manual_check() {
++		if ( empty( $_GET['vawc_check_update'] ) || ! current_user_can( 'update_plugins' ) ) {
++			return;
++		}
++		if ( ! isset( $_GET['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'vawc_check_update_row' ) ) {
++			return;
++		}
++		$this->flush();
++		delete_site_transient( 'update_plugins' );
++		if ( function_exists( 'wp_clean_plugins_cache' ) ) {
++			wp_clean_plugins_cache( true );
++		}
++		wp_update_plugins();
++		wp_safe_redirect( admin_url( 'plugins.php?vawc_checked=1' ) );
++		exit;
++	}
++
+ 	public function fix_dir( $source, $remote_source, $upgrader, $hook_extra ) {
+-		if ( empty( $hook_extra['plugin'] ) || $hook_extra['plugin'] !== $this->basename ) {
++		$is_ours = ! empty( $hook_extra['plugin'] ) && $hook_extra['plugin'] === $this->basename;
++		if ( ! $is_ours && ! file_exists( trailingslashit( $source ) . 'voice-add-woocommerce.php' ) ) {
+ 			return $source;
+ 		}
+ 		global $wp_filesystem;
+@@ -232,22 +285,52 @@ vawc_updater();
+ /* ====================================================================== */
+ function vawc_paybox_url() { return untrailingslashit( VAWC_HUB ); }
+ 
+-/** Пряме посилання на Freemius Checkout (product 46141, plan 81250). */
++/** Отримує дані про сервіс та ціну з UA Pay Box (тільки через публічний REST API, кеш 6 год). */
++function vawc_service_info( $force = false ) {
++	$locale = vawc_en() ? 'en' : 'uk';
++	$key    = 'vawc_service_info_' . $locale;
++	if ( ! $force ) {
++		$cached = get_transient( $key );
++		if ( is_array( $cached ) ) {
++			return $cached;
++		}
++	}
++	$url = add_query_arg( array(
++		'service' => 'voice-add-woocommerce',
++		'locale'  => $locale,
++		'email'   => sanitize_email( get_option( 'admin_email' ) ),
++	), vawc_paybox_url() . '/wp-json/upb/v1/service' );
++	$res = wp_remote_get( $url, array( 'timeout' => 8, 'redirection' => 2, 'headers' => array( 'Accept' => 'application/json' ) ) );
++	if ( ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) ) {
++		$data = json_decode( wp_remote_retrieve_body( $res ), true );
++		if ( is_array( $data ) ) {
++			set_transient( $key, $data, 6 * HOUR_IN_SECONDS );
++			return $data;
++		}
++	}
++	set_transient( $key, array(), 30 * MINUTE_IN_SECONDS );
++	return array();
++}
++
++/** Пряме посилання на Freemius Checkout (бере з UA Pay Box або резервний план 81250). */
+ function vawc_checkout_url() {
+-	$url = 'https://checkout.freemius.com/product/46141/plan/81250/';
+-	return esc_url( add_query_arg( array(
+-		'user_email' => sanitize_email( get_option( 'admin_email' ) ),
++	$info = vawc_service_info();
++	$url  = ! empty( $info['checkout_url'] ) ? $info['checkout_url'] : ( ! empty( $info['url'] ) ? $info['url'] : 'https://checkout.freemius.com/product/46141/plan/81250/' );
++	return esc_url_raw( add_query_arg( array(
++		'user_email'    => sanitize_email( get_option( 'admin_email' ) ),
+ 		'readonly_user' => 'true',
+-		'cancel_url' => admin_url( 'admin.php?page=vawc_main' ),
++		'cancel_url'    => admin_url( 'admin.php?page=vawc_main' ),
+ 	), $url ) );
+ }
+ 
+ /**
+- * Freemius: базова ціна — 33 USD.
+- * Англомовний інтерфейс показує USD; україномовний — еквівалент у гривні
+- * за офіційним курсом НБУ. UA Pay Box не бере участі у формуванні ціни.
++ * Ціна PRO: спочатку з публічного REST Pay Box, або резерв — 33 USD / курс НБУ.
+  */
+ function vawc_pro_price() {
++	$info = vawc_service_info();
++	if ( ! empty( $info['price'] ) && is_string( $info['price'] ) ) {
++		return sanitize_text_field( $info['price'] );
++	}
+ 	if ( vawc_en() ) {
+ 		return '$33';
+ 	}
+@@ -354,10 +437,16 @@ function vawc_can_create( $n = 1 ) { return vawc_is_pro() || vawc_count() + (int
+ /* 4. РОЛЬ, ПРАВА, АКТИВАЦІЯ                                               */
+ /* ====================================================================== */
+ function vawc_setup() {
+-	if ( get_role( 'vawc_manager' ) ) {
+-		remove_role( 'vawc_manager' );
++	$role = get_role( 'vawc_manager' );
++	if ( ! $role ) {
++		add_role( 'vawc_manager', 'Менеджер плагіна voice-add-woocommerce', vawc_role_caps() );
++	} else {
++		foreach ( vawc_role_caps() as $cap => $grant ) {
++			if ( $grant && ! $role->has_cap( $cap ) ) {
++				$role->add_cap( $cap );
++			}
++		}
+ 	}
+-	add_role( 'vawc_manager', 'Менеджер плагіна voice-add-woocommerce', vawc_role_caps() );
+ 	add_option( 'vawc_draft', '1' );
+ 	add_option( 'vawc_rbg_api', '' );
+ 	add_option( 'vawc_lang', 'auto' );
+@@ -761,6 +850,12 @@ function vawc_page_main() {
+ 	if ( ! current_user_can( 'vawc_use' ) ) {
+ 		wp_die( esc_html( vawc_t( 'Доступ заборонено', 'Access denied' ) ) );
+ 	}
++	$pro_notice = '';
++	if ( ! empty( $_GET['vawc_refresh_pro'] ) && isset( $_GET['_wpnonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'vawc_refresh_pro' ) ) {
++		vawc_service_info( true );
++		vawc_pro_state( true );
++		$pro_notice = '<div class="notice notice-info is-dismissible"><p>' . esc_html( vawc_t( 'Статус PRO та ціну оновлено з UA Pay Box.', 'PRO status and pricing refreshed from UA Pay Box.' ) ) . '</p></div>';
++	}
+ 	$pro     = vawc_is_pro();
+ 	$draft   = '1' === get_option( 'vawc_draft', '1' );
+ 	$has_rbg = '' !== (string) get_option( 'vawc_rbg_api', '' );
+@@ -777,6 +872,7 @@ function vawc_page_main() {
+ 			</div>
+ 		</div>
+ 
++		<?php echo $pro_notice; // phpcs:ignore ?>
+ 		<?php $pst = vawc_pro_state(); ?>
+ 		<?php if ( $pro ) : ?>
+ 			<div class="va-pro-bar va-pro-ok">✅ PRO — <?php echo esc_html( vawc_t( 'необмежена кількість товарів', 'unlimited products' ) ); ?></div>
+@@ -789,7 +885,10 @@ function vawc_page_main() {
+ 				<p><?php echo esc_html( vawc_t( 'Безкоштовно можна створити 25 товарів. Рекомендуємо оформити PRO до вичерпання безкоштовного ліміту, щоб і надалі створювати товари без обмежень.', 'Create 25 products for free. We recommend upgrading to PRO before reaching the free limit to continue creating products without restrictions.' ) ); ?></p>
+ 				<div class="va-pro-card__upgrade">
+ 					<div><strong>PRO</strong> <?php $vawc_price = vawc_pro_price(); if ( $vawc_price ) : ?>· <?php echo esc_html( $vawc_price ); ?><?php else : ?>· <?php echo esc_html( vawc_t( 'Ціна тимчасово недоступна', 'Price temporarily unavailable' ) ); ?><?php endif; ?></div>
+-					<?php echo vawc_buy_button( vawc_t( 'Придбати PRO', 'Buy PRO' ) ); // phpcs:ignore ?>
++					<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
++						<?php echo vawc_buy_button( vawc_t( 'Придбати PRO', 'Buy PRO' ) ); // phpcs:ignore ?>
++						<a class="button" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin.php?page=vawc_main&vawc_refresh_pro=1' ), 'vawc_refresh_pro' ) ); ?>">🔄 <?php echo esc_html( vawc_t( 'Перевірити оплату', 'Check payment' ) ); ?></a>
++					</div>
+ 				</div>
+ 				<small><?php echo esc_html( vawc_t( 'Разова оплата · безстроковий доступ · безкоштовні оновлення · пріоритетна підтримка. Якщо валюта оплати відрізняється від гривні, банк покупця перерахує суму в гривні за власним курсом.', 'One-time payment · lifetime access · free updates · priority support. If the payment currency differs from UAH, the buyer’s bank converts the amount into UAH using its own exchange rate.' ) ); ?></small>
+ 			</div>
+@@ -845,10 +944,50 @@ function vawc_page_main() {
+ 			<h2>📖 <?php echo esc_html( vawc_t( 'Інструкції', 'Instructions' ) ); ?></h2>
+ 			<?php vawc_render_instructions(); ?>
+ 		</div>
++		<?php vawc_render_remote_footer(); ?>
+ 	</div>
+ 	<?php
+ }
+ 
++/** Зовнішній футер/банер з UA Project Manager через публічний REST API (без внутрішніх класів). */
++function vawc_render_remote_footer() {
++	$cache_key = 'vawc_remote_footer_cfg';
++	$cfg       = get_transient( $cache_key );
++	if ( ! is_array( $cfg ) ) {
++		$cfg = array( 'all_projects_url' => '', 'project_banner_html' => '', 'ad_html' => '' );
++		$hub = vawc_paybox_url();
++		$r1  = wp_remote_get( $hub . '/wp-json/uapm/v1/project-config/voice-add-woocommerce', array( 'timeout' => 5 ) );
++		if ( ! is_wp_error( $r1 ) && 200 === (int) wp_remote_retrieve_response_code( $r1 ) ) {
++			$d1 = json_decode( wp_remote_retrieve_body( $r1 ), true );
++			if ( is_array( $d1 ) ) {
++				$cfg['all_projects_url']    = ! empty( $d1['all_projects_url'] ) ? esc_url_raw( $d1['all_projects_url'] ) : '';
++				$cfg['project_banner_html'] = ! empty( $d1['project_banner_html'] ) ? (string) $d1['project_banner_html'] : '';
++			}
++		}
++		$r2 = wp_remote_get( $hub . '/wp-json/uapm/v1/ad/voice-add-woocommerce', array( 'timeout' => 5 ) );
++		if ( ! is_wp_error( $r2 ) && 200 === (int) wp_remote_retrieve_response_code( $r2 ) ) {
++			$d2 = json_decode( wp_remote_retrieve_body( $r2 ), true );
++			if ( is_array( $d2 ) && ! empty( $d2['html'] ) ) {
++				$cfg['ad_html'] = (string) $d2['html'];
++			}
++		}
++		set_transient( $cache_key, $cfg, 30 * MINUTE_IN_SECONDS );
++	}
++	if ( empty( $cfg['all_projects_url'] ) && empty( $cfg['project_banner_html'] ) && empty( $cfg['ad_html'] ) ) {
++		return;
++	}
++	echo '<div class="va-remote-footer" style="margin-top:20px;padding-top:14px;border-top:1px solid #dcdcde;">';
++	if ( ! empty( $cfg['ad_html'] ) ) {
++		echo '<div class="va-remote-ad" style="margin-bottom:12px;">' . wp_kses_post( $cfg['ad_html'] ) . '</div>';
++	} elseif ( ! empty( $cfg['project_banner_html'] ) ) {
++		echo '<div class="va-remote-banner" style="margin-bottom:12px;">' . wp_kses_post( $cfg['project_banner_html'] ) . '</div>';
++	}
++	if ( ! empty( $cfg['all_projects_url'] ) ) {
++		echo '<p><a class="button" href="' . esc_url( $cfg['all_projects_url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( vawc_t( 'Всі проєкти', 'All projects' ) ) . '</a></p>';
++	}
++	echo '</div>';
++}
++
+ /* ====================================================================== */
+ /* 10. ІНСТРУКЦІЇ (поля підтягуються з магазину / HivePress)               */
+ /* ====================================================================== */
+@@ -920,13 +1059,13 @@ function vawc_ajax_guard() {
+ }
+ 
+ add_action( 'wp_ajax_vawc_save', function () {
+-	check_ajax_referer( 'vawc_nonce', 'nonce' );
+ 	vawc_ajax_guard();
+ 	if ( ! vawc_can_create( 1 ) ) {
+ 		wp_send_json_error( vawc_t( 'Безкоштовний ліміт вичерпано. Придбайте PRO.', 'Free limit reached. Please buy PRO.' ) );
+ 	}
+ 	$raw  = sanitize_textarea_field( wp_unslash( isset( $_POST['text'] ) ? $_POST['text'] : '' ) );
+-	$imgs = json_decode( sanitize_text_field( wp_unslash( isset( $_POST['images'] ) ? $_POST['images'] : '[]' ) ), true );
++	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON base64 data URIs verified in vawc_save_images().
++	$imgs = json_decode( wp_unslash( isset( $_POST['images'] ) ? $_POST['images'] : '[]' ), true );
+ 	$imgs = is_array( $imgs ) ? $imgs : array();
+ 
+ 	$res = vawc_create_item( vawc_parse_text( $raw ), $imgs, array() );
+diff --git a/includes/product.php b/includes/product.php
+index 93ee5ab..ca8363d 100644
+--- a/includes/product.php
++++ b/includes/product.php
+@@ -160,6 +160,17 @@ function vawc_csv_example_rows( $cols ) {
+ 	}
+ 	return array( $row );
+ }
++function vawc_term_names_csv( $pid, $tax ) {
++	if ( ! taxonomy_exists( $tax ) ) {
++		return '';
++	}
++	$terms = wp_get_object_terms( $pid, $tax, array( 'fields' => 'names' ) );
++	if ( is_wp_error( $terms ) || ! is_array( $terms ) ) {
++		return '';
++	}
++	return implode( ', ', $terms );
++}
++
+ function vawc_csv_export_rows( $cols ) {
+ 	$rows = array();
+ 	$ids  = wc_get_products( array( 'limit' => 2000, 'status' => array( 'publish', 'draft', 'private', 'pending' ), 'return' => 'objects', 'orderby' => 'date', 'order' => 'DESC' ) );
+@@ -172,10 +183,6 @@ function vawc_csv_export_rows( $cols ) {
+ 		foreach ( $p->get_gallery_image_ids() as $gid ) {
+ 			$imgs[] = wp_get_attachment_url( $gid );
+ 		}
+-		$brand = '';
+-		if ( taxonomy_exists( 'product_brand' ) ) {
+-			$brand = implode( ', ', (array) wp_get_object_terms( $pid, 'product_brand', array( 'fields' => 'names' ) ) );
+-		}
+ 		$vals = array(
+ 			'name'        => $p->get_name(),
+ 			'sku'         => $p->get_sku(),
+@@ -183,15 +190,15 @@ function vawc_csv_export_rows( $cols ) {
+ 			'sale'        => $p->get_sale_price(),
+ 			'stock'       => $p->get_stock_quantity(),
+ 			'weight'      => $p->get_weight(),
+-			'brand'       => $brand,
+-			'category'    => implode( ', ', (array) wp_get_object_terms( $pid, 'product_cat', array( 'fields' => 'names' ) ) ),
+-			'tags'        => implode( ', ', (array) wp_get_object_terms( $pid, 'product_tag', array( 'fields' => 'names' ) ) ),
++			'brand'       => vawc_term_names_csv( $pid, 'product_brand' ),
++			'category'    => vawc_term_names_csv( $pid, 'product_cat' ),
++			'tags'        => vawc_term_names_csv( $pid, 'product_tag' ),
+ 			'description' => $p->get_description(),
+ 			'__images'    => implode( ', ', array_filter( $imgs ) ),
+ 		);
+ 		foreach ( vawc_attr_defs() as $a ) {
+ 			$tax = wc_attribute_taxonomy_name( $a['slug'] );
+-			$vals[ $a['key'] ] = taxonomy_exists( $tax ) ? implode( ', ', (array) wp_get_object_terms( $pid, $tax, array( 'fields' => 'names' ) ) ) : '';
++			$vals[ $a['key'] ] = vawc_term_names_csv( $pid, $tax );
+ 		}
+ 		$row = array();
+ 		foreach ( $cols as $c ) {
+@@ -509,7 +516,7 @@ function vawc_create_item( $p, $imgs = array(), $urls = array() ) {
+ 			$v->set_status( 'publish' );
+ 			if ( '' !== $vp ) {
+ 				$v->set_regular_price( $vp );
+-				if ( '' !== $sale && $vp === $price ) {
++				if ( '' !== $sale && (float) vawc_num( $vp ) === (float) vawc_num( $price ) && (float) vawc_num( $sale ) < (float) vawc_num( $vp ) ) {
+ 					$v->set_sale_price( $sale );
+ 				}
+ 			}
+diff --git a/voice-add-woocommerce.php b/voice-add-woocommerce.php
+index 018bb68..c316d8a 100644
+--- a/voice-add-woocommerce.php
++++ b/voice-add-woocommerce.php
+@@ -3,7 +3,8 @@
+  * Plugin Name: Voice ADD for WooCommerce PRO
+  * Plugin URI:  https://uaserver.pp.ua/voice-add-woocommerce-pro/
+  * Description: Голосове додавання товарів у WooCommerce з фото, прибиранням фону, атрибутами та варіаціями.
+- * Version:     3.4.5
++ * Version:     3.4.6
++ * Update URI:  https://github.com/portallcomua/voice-add-woocommerce
+  * Author:      UAServer
+  * Author URI:  https://uaserver.pp.ua/
+  * License:     GPLv2 or later
+@@ -20,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
+ }
+ 
+ define( 'VAWC_PRO_LOADED', true );
+-define( 'VAWC_VERSION', '3.4.5' );
++define( 'VAWC_VERSION', '3.4.6' );
+ define( 'VAWC_FILE', __FILE__ );
+ define( 'VAWC_DIR', plugin_dir_path( __FILE__ ) );
+ define( 'VAWC_URL', plugin_dir_url( __FILE__ ) );
+@@ -52,11 +53,19 @@ function vawc_pro_deactivate_others() {
+ 	if ( ! function_exists( 'is_plugin_active' ) ) {
+ 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
+ 	}
++	$me     = plugin_basename( __FILE__ );
+ 	$others = array( 'voice-add-for-woocommerce/voice-add-for-woocommerce.php', 'voice-add-woocommerce/voice-add-woocommerce.php' );
+-	$hit    = array();
++	if ( function_exists( 'get_plugins' ) ) {
++		foreach ( array_keys( get_plugins() ) as $pf ) {
++			if ( $pf !== $me && ( false !== stripos( $pf, 'voice-add-for-woocommerce' ) || false !== stripos( $pf, 'voice-add-woocommerce' ) ) ) {
++				$others[] = $pf;
++			}
++		}
++	}
++	$hit = array();
+ 	foreach ( array_unique( $others ) as $other ) {
+-		if ( plugin_basename( __FILE__ ) !== $other && is_plugin_active( $other ) ) {
+-			deactivate_plugins( $other );
++		if ( $me !== $other && is_plugin_active( $other ) ) {
++			deactivate_plugins( $other, true );
+ 			$hit[] = $other;
+ 		}
+ 	}

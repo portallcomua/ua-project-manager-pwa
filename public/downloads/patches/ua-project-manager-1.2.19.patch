@@ -1,0 +1,1830 @@
+diff --git a/.github/workflows/android-apk.yml b/.github/workflows/android-apk.yml
+index 4b4856d..3d6385d 100644
+--- a/.github/workflows/android-apk.yml
++++ b/.github/workflows/android-apk.yml
+@@ -4,8 +4,6 @@ on:
+   workflow_dispatch:
+   push:
+     branches:
+-      - next-1.1.0-shared-sync-advertising
+-      - test-1.1.1-integrated
+       - main
+     paths:
+       - "android/**"
+@@ -13,8 +11,6 @@ on:
+ 
+ permissions:
+   contents: write
+-  issues: write
+-  pull-requests: write
+ 
+ jobs:
+   build:
+@@ -22,35 +18,35 @@ jobs:
+     steps:
+       - name: Checkout
+         uses: actions/checkout@v4
++
+       - name: Set up Java
+         uses: actions/setup-java@v4
+         with:
+           distribution: temurin
+           java-version: "17"
++
++      - name: Persist debug keystore for in-place APK upgrades
++        uses: actions/cache@v4
++        with:
++          path: ~/.android/debug.keystore
++          key: uapm-android-debug-keystore-v1
++
+       - name: Set up Gradle
+         uses: gradle/actions/setup-gradle@v4
+         with:
+           gradle-version: 8.9
++
++      - name: Read app version
++        id: app_ver
++        run: |
++          VER=$(grep -oE 'versionName = "[^"]+"' android/app/build.gradle.kts | head -n1 | cut -d'"' -f2)
++          echo "version=${VER:-1.2.19}" >> "$GITHUB_OUTPUT"
++
+       - name: Build debug APK
+         timeout-minutes: 6
+         run: set -o pipefail; gradle --no-daemon --stacktrace --info :app:assembleDebug 2>&1 | tee android-build.log
+         working-directory: android
+-      - name: Report Android build failure to the test PR
+-        if: failure()
+-        uses: actions/github-script@v7
+-        with:
+-          script: |
+-            const fs = require('fs');
+-            const log = fs.existsSync('android/android-build.log') ? fs.readFileSync('android/android-build.log', 'utf8').slice(-12000) : 'No Gradle log file was produced.';
+-            const prs = await github.rest.pulls.list({owner: context.repo.owner, repo: context.repo.repo, state: 'open', head: 'portallcomua:test-1.1.1-integrated'});
+-            if (prs.data.length) {
+-              await github.rest.issues.createComment({
+-                owner: context.repo.owner,
+-                repo: context.repo.repo,
+-                issue_number: prs.data[0].number,
+-                body: 'Android APK build diagnostic (last log lines):\n\n\u0060\u0060\u0060text\n' + log + '\n\u0060\u0060\u0060'
+-              });
+-            }
++
+       - name: Upload Gradle log
+         if: always()
+         uses: actions/upload-artifact@v4
+@@ -59,6 +55,7 @@ jobs:
+           path: android/android-build.log
+           if-no-files-found: ignore
+           retention-days: 7
++
+       - name: Upload APK
+         uses: actions/upload-artifact@v4
+         with:
+@@ -66,19 +63,20 @@ jobs:
+           path: android/app/build/outputs/apk/debug/app-debug.apk
+           if-no-files-found: error
+           retention-days: 30
++
+       - name: Prepare named APK asset
+         if: success()
+-        run: cp android/app/build/outputs/apk/debug/app-debug.apk ua-project-manager-android-tasks-0.1.0.apk
+-      - name: Publish Android test APK release
++        run: cp android/app/build/outputs/apk/debug/app-debug.apk "ua-project-manager-android-${{ steps.app_ver.outputs.version }}.apk"
++
++      - name: Publish Android APK release
+         if: success() && github.ref == 'refs/heads/main'
+         uses: softprops/action-gh-release@v2
+         with:
+-          tag_name: android-v0.1.0
++          tag_name: android-v${{ steps.app_ver.outputs.version }}
+           target_commitish: main
+-          name: UA Project Manager Android Tasks 0.1.0
++          name: UA Project Manager Android v${{ steps.app_ver.outputs.version }}
+           body: |
+-            Перша тестова Android-версія UA Project Manager.
+-            Поки доступний лише модуль задач: локальне збереження, офлайн-створення/редагування/виконання та синхронізація з WordPress через HTTPS і Application Password.
+-            Це debug APK для тестування, не реліз Google Play.
+-          files: ua-project-manager-android-tasks-0.1.0.apk
++            Android-клієнт UA Project Manager v${{ steps.app_ver.outputs.version }}.
++            Виправлено помилку компіляції MainActivity, додано збереження пароля при редагуванні налаштувань, резервне копіювання задач у JSON (Експорт/Імпорт) і постійний ключ підпису CI для подальшого оновлення APK без видалення.
++          files: ua-project-manager-android-${{ steps.app_ver.outputs.version }}.apk
+           make_latest: false
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 203db1a..9b884c7 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -16,8 +16,8 @@ android {
+         applicationId = "ua.uaserver.projectmanager"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 1
+-        versionName = "0.1.0"
++        versionCode = 2
++        versionName = "1.2.19"
+     }
+ }
+ dependencies {
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 85380ba..c131c0d 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -1,7 +1,7 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+-    <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="UA Project Manager" android:usesCleartextTraffic="false">
++    <application android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="UA Project Manager" android:usesCleartextTraffic="false">
+         <activity android:name=".MainActivity" android:exported="true">
+             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+         </activity>
+diff --git a/android/app/src/main/java/ua/uaserver/projectmanager/MainActivity.kt b/android/app/src/main/java/ua/uaserver/projectmanager/MainActivity.kt
+index b0421eb..64a642d 100644
+--- a/android/app/src/main/java/ua/uaserver/projectmanager/MainActivity.kt
++++ b/android/app/src/main/java/ua/uaserver/projectmanager/MainActivity.kt
+@@ -1,67 +1,247 @@
+ package ua.uaserver.projectmanager
+ 
+ import android.app.Activity
++import android.content.Intent
++import android.content.SharedPreferences
+ import android.os.Bundle
+ import android.view.View
+ import android.widget.*
++import androidx.lifecycle.Observer
+ import androidx.work.*
+ import java.util.concurrent.TimeUnit
+ 
+ class MainActivity : Activity() {
++    companion object {
++        private const val REQ_EXPORT_JSON = 1001
++        private const val REQ_IMPORT_JSON = 1002
++    }
++
+     private lateinit var store: TaskStore
+     private lateinit var list: LinearLayout
+     private lateinit var status: TextView
++    private lateinit var counter: TextView
+     private lateinit var site: EditText
+     private lateinit var username: EditText
+     private lateinit var password: EditText
++    private var syncStatePrefs: SharedPreferences? = null
++
++    private val workObserver = Observer<List<WorkInfo>> { infos ->
++        val msg = getSharedPreferences("uapm_sync_state", MODE_PRIVATE)
++            .getString("message", "Готовий до синхронізації.")
++        status.text = msg
++        if (infos?.firstOrNull()?.state == WorkInfo.State.SUCCEEDED) {
++            refresh()
++        }
++    }
++
++    private val syncPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
++        if (key == "message" || key == "updated") {
++            runOnUiThread {
++                status.text = prefs.getString("message", "Готовий до синхронізації.")
++                refresh()
++            }
++        }
++    }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         store = TaskStore(this)
+-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(20,20,20,20) }
+-        root.addView(TextView(this).apply { text = "UA Project Manager · Задачі"; textSize = 23f })
+-        status = TextView(this).apply { text = "Офлайн-режим готовий. Задачі зберігаються на телефоні." }
++        val prefs = try { SecurePrefs.get(this) } catch (_: Exception) { null }
++        val hasSavedPass = !(prefs?.getString("pass", "").isNullOrBlank())
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(24, 24, 24, 24)
++        }
++        root.addView(TextView(this).apply {
++            text = "UA Project Manager · Задачі v1.2.19"
++            textSize = 21f
++        })
++        counter = TextView(this).apply { textSize = 13f }
++        root.addView(counter)
++        status = TextView(this).apply {
++            text = getSharedPreferences("uapm_sync_state", MODE_PRIVATE)
++                .getString("message", "Офлайн-режим готовий. Задачі зберігаються на телефоні.")
++            setPadding(0, 6, 0, 10)
++        }
+         root.addView(status)
+-        site = EditText(this).apply { hint = "Адреса сайту (https://...)" }
+-        username = EditText(this).apply { hint = "WordPress логін" }
+-        password = EditText(this).apply { hint = "Пароль застосунку WordPress"; inputType = 129 }
+-        val prefs = SecurePrefs.get(this)
+-        site.setText(prefs.getString("site","")); username.setText(prefs.getString("user",""))
+-        root.addView(site); root.addView(username); root.addView(password)
+-        root.addView(Button(this).apply { text = "Зберегти доступ і синхронізувати"; setOnClickListener {
+-            if (!site.text.toString().startsWith("https://")) { status.text = "Потрібна HTTPS-адреса сайту."; return@setOnClickListener }
+-            prefs.edit().putString("site",site.text.toString()).putString("user",username.text.toString())
+-                .putString("pass",password.text.toString()).apply()
+-            scheduleSync(); status.text = "Доступ збережено. Синхронізацію заплановано."; refresh()
+-        }})
+-        root.addView(Button(this).apply { text = "Додати задачу"; setOnClickListener { addTask() } })
+-        root.addView(Button(this).apply { text = "Синхронізувати зараз"; setOnClickListener { status.text = "Запускаю перевірку з'єднання…"; scheduleSync() } })
++
++        site = EditText(this).apply {
++            hint = "Адреса сайту (https://uaserver.pp.ua)"
++            setText(prefs?.getString("site", "") ?: "")
++        }
++        username = EditText(this).apply {
++            hint = "WordPress логін"
++            setText(prefs?.getString("user", "") ?: "")
++        }
++        password = EditText(this).apply {
++            hint = if (hasSavedPass) {
++                "Пароль збережено (залиште порожнім, щоб не змінювати)"
++            } else {
++                "Пароль застосунку WordPress"
++            }
++            inputType = 129
++        }
++        root.addView(site)
++        root.addView(username)
++        root.addView(password)
++
++        root.addView(Button(this).apply {
++            text = "Зберегти доступ і синхронізувати"
++            setOnClickListener {
++                var cleanSite = site.text.toString().trim().trimEnd('/')
++                if (cleanSite.isNotEmpty() && !cleanSite.contains("://")) {
++                    cleanSite = "https://$cleanSite"
++                    site.setText(cleanSite)
++                }
++                if (!cleanSite.startsWith("https://")) {
++                    status.text = "Потрібна HTTPS-адреса сайту."
++                    return@setOnClickListener
++                }
++                val cleanUser = username.text.toString().trim()
++                val enteredPass = password.text.toString()
++                val existingPass = prefs?.getString("pass", "") ?: ""
++                val finalPass = enteredPass.ifBlank { existingPass }
++                if (cleanUser.isBlank() || finalPass.isBlank()) {
++                    status.text = "Вкажіть логін та Пароль застосунку WordPress."
++                    return@setOnClickListener
++                }
++                prefs?.edit()
++                    ?.putString("site", cleanSite)
++                    ?.putString("user", cleanUser)
++                    ?.putString("pass", finalPass)
++                    ?.apply()
++                password.setText("")
++                password.hint = "Пароль збережено (залиште порожнім, щоб не змінювати)"
++                status.text = "Доступ збережено. Синхронізацію запущено…"
++                scheduleSync()
++                refresh()
++            }
++        })
++
++        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
++        actionRow.addView(Button(this).apply {
++            text = "+ Задача"
++            setOnClickListener { addTask() }
++        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        actionRow.addView(Button(this).apply {
++            text = "Синхронізувати"
++            setOnClickListener {
++                status.text = "Запускаю синхронізацію…"
++                scheduleSync()
++            }
++        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        root.addView(actionRow)
++
++        val backupRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
++        backupRow.addView(Button(this).apply {
++            text = "Експорт JSON"
++            setOnClickListener {
++                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
++                    addCategory(Intent.CATEGORY_OPENABLE)
++                    type = "application/json"
++                    putExtra(Intent.EXTRA_TITLE, "uapm-tasks-backup.json")
++                }
++                startActivityForResult(intent, REQ_EXPORT_JSON)
++            }
++        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        backupRow.addView(Button(this).apply {
++            text = "Імпорт JSON"
++            setOnClickListener {
++                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
++                    addCategory(Intent.CATEGORY_OPENABLE)
++                    type = "*/*"
++                }
++                startActivityForResult(intent, REQ_IMPORT_JSON)
++            }
++        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        root.addView(backupRow)
++
+         val scroll = ScrollView(this)
+         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+-        scroll.addView(list); root.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
++        scroll.addView(list)
++        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+         setContentView(root)
++
+         refresh()
+-        status.text = getSharedPreferences("uapm_sync_state", MODE_PRIVATE).getString("message", "Готовий до синхронізації.")
+-        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData("uapm-task-sync").observe(this) { infos ->
+-            val state = getSharedPreferences("uapm_sync_state", MODE_PRIVATE)
+-            status.text = state.getString("message", "Синхронізація…")
+-            if (infos?.firstOrNull()?.state == WorkInfo.State.SUCCEEDED) refresh()
+-        }
++        WorkManager.getInstance(this)
++            .getWorkInfosForUniqueWorkLiveData("uapm-task-sync")
++            .observeForever(workObserver)
+         scheduleSync()
+     }
+ 
++    override fun onStart() {
++        super.onStart()
++        val p = getSharedPreferences("uapm_sync_state", MODE_PRIVATE)
++        syncStatePrefs = p
++        p.registerOnSharedPreferenceChangeListener(syncPrefsListener)
++    }
++
++    override fun onStop() {
++        syncStatePrefs?.unregisterOnSharedPreferenceChangeListener(syncPrefsListener)
++        super.onStop()
++    }
++
++    override fun onDestroy() {
++        WorkManager.getInstance(this)
++            .getWorkInfosForUniqueWorkLiveData("uapm-task-sync")
++            .removeObserver(workObserver)
++        super.onDestroy()
++    }
++
++    @Deprecated("Deprecated in Java")
++    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
++        super.onActivityResult(requestCode, resultCode, data)
++        if (resultCode != RESULT_OK || data?.data == null) return
++        val uri = data.data ?: return
++        try {
++            if (requestCode == REQ_EXPORT_JSON) {
++                contentResolver.openOutputStream(uri)?.use { out ->
++                    out.write(store.exportJson().toByteArray(Charsets.UTF_8))
++                }
++                status.text = "Резервну копію збережено (${store.all().size} задач)."
++            } else if (requestCode == REQ_IMPORT_JSON) {
++                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
++                val count = store.importJson(text)
++                refresh()
++                scheduleSync()
++                status.text = "Імпортовано задач: $count. Запущено синхронізацію."
++            }
++        } catch (e: Exception) {
++            status.text = "Помилка резервної копії: " + (e.message ?: e.javaClass.simpleName)
++        }
++    }
++
+     private fun addTask() {
+         val title = EditText(this).apply { hint = "Назва задачі" }
+         val description = EditText(this).apply { hint = "Опис задачі"; minLines = 3 }
+         val notes = EditText(this).apply { hint = "Власні нотатки"; minLines = 2 }
+         val executor = Spinner(this)
+-        executor.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+-            listOf("Google AI","ChatGPT","AI Studio","DeepSeek","GitHub Copilot","Власний виконавець"))
+-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,12,24,12) }
+-        box.addView(title); box.addView(description); box.addView(notes); box.addView(executor)
+-        AlertDialogBuilder.show(this, box) {
++        executor.adapter = ArrayAdapter(
++            this,
++            android.R.layout.simple_spinner_dropdown_item,
++            listOf("Google AI", "ChatGPT", "AI Studio", "DeepSeek", "GitHub Copilot", "Власний виконавець")
++        )
++        val box = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(24, 12, 24, 12)
++        }
++        box.addView(title)
++        box.addView(description)
++        box.addView(notes)
++        box.addView(executor)
++        AlertDialogBuilder.show(this, "Нова задача", box) {
+             val t = title.text.toString().trim()
+-            if (t.isNotEmpty()) { store.add(t,description.text.toString(),notes.text.toString(),executor.selectedItem.toString()); refresh(); scheduleSync() }
++            if (t.isNotEmpty()) {
++                store.add(
++                    t,
++                    description.text.toString(),
++                    notes.text.toString(),
++                    executor.selectedItem.toString()
++                )
++                refresh()
++                scheduleSync()
++            }
+         }
+     }
+ 
+@@ -70,48 +250,98 @@ class MainActivity : Activity() {
+         val description = EditText(this).apply { hint = "Опис задачі"; minLines = 3; setText(task.description) }
+         val notes = EditText(this).apply { hint = "Власні нотатки"; minLines = 2; setText(task.notes) }
+         val executor = EditText(this).apply { hint = "Виконавець"; setText(task.executor) }
+-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,12,24,12) }
+-        box.addView(title); box.addView(description); box.addView(notes); box.addView(executor)
+-        AlertDialogBuilder.show(this, box) {
++        val box = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(24, 12, 24, 12)
++        }
++        box.addView(title)
++        box.addView(description)
++        box.addView(notes)
++        box.addView(executor)
++        AlertDialogBuilder.show(this, "Редагувати задачу", box) {
+             val t = title.text.toString().trim()
+             if (t.isNotEmpty()) {
+-                store.update(task.uuid,t,description.text.toString(),notes.text.toString(),executor.text.toString())
+-                refresh(); scheduleSync()
++                store.update(
++                    task.uuid,
++                    t,
++                    description.text.toString(),
++                    notes.text.toString(),
++                    executor.text.toString()
++                )
++                refresh()
++                scheduleSync()
+             }
+         }
+     }
+ 
+     private fun refresh() {
++        val tasks = store.all()
++        val pendingCount = store.countPending()
++        counter.text = "Задач: ${tasks.size} · Очікують синхронізації: $pendingCount"
+         list.removeAllViews()
+-        for (task in store.all()) {
+-            val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(8,12,8,12) }
+-            card.addView(TextView(this).apply { text = task.title; textSize = 18f })
+-            if (task.executor.isNotBlank()) card.addView(TextView(this).apply { text = "Виконавець: " + task.executor })
+-            if (task.description.isNotBlank()) card.addView(TextView(this).apply { text = task.description })
+-            if (task.notes.isNotBlank()) card.addView(TextView(this).apply { text = "Нотатки: " + task.notes })
+-            val done = CheckBox(this).apply { text = "Виконано"; isChecked = task.status == "completed"; setOnCheckedChangeListener { _, checked ->
+-                store.setStatus(task.uuid, if(checked) "completed" else "pending"); refresh(); scheduleSync()
+-            }}
++        for (task in tasks) {
++            val card = LinearLayout(this).apply {
++                orientation = LinearLayout.VERTICAL
++                setPadding(8, 12, 8, 12)
++            }
++            card.addView(TextView(this).apply {
++                text = task.title
++                textSize = 18f
++            })
++            if (task.executor.isNotBlank()) {
++                card.addView(TextView(this).apply { text = "Виконавець: " + task.executor })
++            }
++            if (task.description.isNotBlank()) {
++                card.addView(TextView(this).apply { text = task.description })
++            }
++            if (task.notes.isNotBlank()) {
++                card.addView(TextView(this).apply { text = "Нотатки: " + task.notes })
++            }
++            val done = CheckBox(this).apply {
++                text = "Виконано"
++                isChecked = task.status == "completed"
++                setOnCheckedChangeListener { _, checked ->
++                    store.setStatus(task.uuid, if (checked) "completed" else "pending")
++                    refresh()
++                    scheduleSync()
++                }
++            }
+             card.addView(done)
+-            card.addView(Button(this).apply { text = "Редагувати"; setOnClickListener { editTask(task) } })
+-            card.addView(TextView(this).apply { text = if(task.pending) "Очікує синхронізації" else "Синхронізовано"; textSize = 12f })
+-            list.addView(card); list.addView(View(this).apply { setBackgroundColor(0xFFDDDDDD.toInt()) }, LinearLayout.LayoutParams(-1,1))
++            card.addView(Button(this).apply {
++                text = "Редагувати"
++                setOnClickListener { editTask(task) }
++            })
++            card.addView(TextView(this).apply {
++                text = if (task.pending) "Очікує синхронізації" else "Синхронізовано (rev ${task.revision})"
++                textSize = 12f
++            })
++            list.addView(card)
++            list.addView(
++                View(this).apply { setBackgroundColor(0xFFDDDDDD.toInt()) },
++                LinearLayout.LayoutParams(-1, 1)
++            )
+         }
+     }
+ 
+     private fun scheduleSync() {
+         val request = OneTimeWorkRequestBuilder<SyncWorker>()
+-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+-        // Replace stale queued/retrying work; the worker itself reports real network errors.
+-        WorkManager.getInstance(this).enqueueUniqueWork("uapm-task-sync", ExistingWorkPolicy.REPLACE, request)
++            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
++            .build()
++        WorkManager.getInstance(this)
++            .enqueueUniqueWork("uapm-task-sync", ExistingWorkPolicy.REPLACE, request)
+         val periodic = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).build()
+-        WorkManager.getInstance(this).enqueueUniquePeriodicWork("uapm-task-periodic", ExistingPeriodicWorkPolicy.KEEP, periodic)
++        WorkManager.getInstance(this)
++            .enqueueUniquePeriodicWork("uapm-task-periodic", ExistingPeriodicWorkPolicy.KEEP, periodic)
+     }
+ }
+ 
+ object AlertDialogBuilder {
+-    fun show(activity: Activity, view: View, onSave: () -> Unit) {
+-        android.app.AlertDialog.Builder(activity).setTitle("Нова задача").setView(view)
+-            .setNegativeButton("Скасувати", null).setPositiveButton("Зберегти") { _, _ -> onSave() }.show()
++    fun show(activity: Activity, title: String, view: View, onSave: () -> Unit) {
++        android.app.AlertDialog.Builder(activity)
++            .setTitle(title)
++            .setView(view)
++            .setNegativeButton("Скасувати", null)
++            .setPositiveButton("Зберегти") { _, _ -> onSave() }
++            .show()
+     }
+ }
+diff --git a/android/app/src/main/java/ua/uaserver/projectmanager/SecurePrefs.kt b/android/app/src/main/java/ua/uaserver/projectmanager/SecurePrefs.kt
+index 701bfa5..052a4ea 100644
+--- a/android/app/src/main/java/ua/uaserver/projectmanager/SecurePrefs.kt
++++ b/android/app/src/main/java/ua/uaserver/projectmanager/SecurePrefs.kt
+@@ -1,15 +1,32 @@
+ package ua.uaserver.projectmanager
+ 
+ import android.content.Context
++import android.content.SharedPreferences
+ import androidx.security.crypto.EncryptedSharedPreferences
+ import androidx.security.crypto.MasterKey
+ 
+ object SecurePrefs {
+-    fun get(context: Context) = EncryptedSharedPreferences.create(
+-        context,
+-        "uapm_secure",
+-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+-    )
++    private const val PREF_NAME = "uapm_secure"
++
++    private fun createEncrypted(context: Context): SharedPreferences {
++        val masterKey = MasterKey.Builder(context)
++            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
++            .build()
++        return EncryptedSharedPreferences.create(
++            context,
++            PREF_NAME,
++            masterKey,
++            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
++            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
++        )
++    }
++
++    fun get(context: Context): SharedPreferences {
++        return try {
++            createEncrypted(context)
++        } catch (_: Exception) {
++            context.deleteSharedPreferences(PREF_NAME)
++            createEncrypted(context)
++        }
++    }
+ }
+diff --git a/android/app/src/main/java/ua/uaserver/projectmanager/SyncWorker.kt b/android/app/src/main/java/ua/uaserver/projectmanager/SyncWorker.kt
+index 60f07a5..b1d4e42 100644
+--- a/android/app/src/main/java/ua/uaserver/projectmanager/SyncWorker.kt
++++ b/android/app/src/main/java/ua/uaserver/projectmanager/SyncWorker.kt
+@@ -1,17 +1,20 @@
+ package ua.uaserver.projectmanager
+ 
++import android.content.Context
+ import androidx.work.Worker
+ import androidx.work.WorkerParameters
+-import android.content.Context
++import org.json.JSONObject
+ import java.net.HttpURLConnection
+ import java.net.URL
+ import java.util.Base64
+-import org.json.JSONObject
+ 
+ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+     private fun report(message: String) {
+         applicationContext.getSharedPreferences("uapm_sync_state", Context.MODE_PRIVATE)
+-            .edit().putString("message", message).putLong("updated", System.currentTimeMillis()).apply()
++            .edit()
++            .putString("message", message)
++            .putLong("updated", System.currentTimeMillis())
++            .apply()
+     }
+ 
+     private fun readResponse(connection: HttpURLConnection): String {
+@@ -20,54 +23,110 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+         return stream?.bufferedReader()?.use { it.readText() } ?: ""
+     }
+ 
++    private fun normalizeSite(raw: String): String {
++        val trimmed = raw.trim().trimEnd('/')
++        if (trimmed.isEmpty()) return ""
++        return if (!trimmed.contains("://")) "https://$trimmed" else trimmed
++    }
++
++    private fun formatHttpError(code: Int, body: String): String {
++        val detail = try {
++            JSONObject(body).optString("message")
++        } catch (_: Exception) {
++            body.take(140)
++        }
++        return when (code) {
++            401 -> "Помилка входу (HTTP 401): перевірте логін і Пароль застосунку WordPress."
++            403 -> "Немає прав доступу (HTTP 403): потрібна роль з правом uapm_manage_projects."
++            404 -> "Маршрут /wp-json/uapm/v1/tasks не знайдено (HTTP 404). Оновіть плагін."
++            else -> "HTTP $code${if (detail.isNotBlank()) ": $detail" else ""}"
++        }
++    }
++
+     override fun doWork(): Result {
+         report("Перевіряю з'єднання із сайтом…")
+-        val prefs = try { SecurePrefs.get(applicationContext) } catch (_: Exception) { return Result.failure() }
+-        val site = prefs.getString("site", "")?.trimEnd('/') ?: ""
+-        val user = prefs.getString("user", "") ?: ""
++        val prefs = try {
++            SecurePrefs.get(applicationContext)
++        } catch (e: Exception) {
++            report("Помилка сховища доступу: " + (e.message ?: e.javaClass.simpleName))
++            return Result.failure()
++        }
++
++        val site = normalizeSite(prefs.getString("site", "") ?: "")
++        val user = (prefs.getString("user", "") ?: "").trim()
+         val pass = prefs.getString("pass", "") ?: ""
+-        if (!site.startsWith("https://") || user.isBlank() || pass.isBlank()) { report("Вкажіть HTTPS-адресу сайту, логін і пароль застосунку WordPress."); return Result.failure() }
+-        val auth = "Basic " + Base64.getEncoder().encodeToString("$user:$pass".toByteArray())
++
++        if (!site.startsWith("https://") || user.isBlank() || pass.isBlank()) {
++            report("Вкажіть HTTPS-адресу сайту, логін і Пароль застосунку WordPress.")
++            return Result.failure()
++        }
++
++        val auth = "Basic " + Base64.getEncoder().encodeToString("$user:$pass".toByteArray(Charsets.UTF_8))
+         val store = TaskStore(applicationContext)
++
+         return try {
+             report("Підключаюся до WordPress…")
+-            val get = URL("$site/wp-json/uapm/v1/tasks").openConnection() as HttpURLConnection
+-            get.requestMethod = "GET"; get.setRequestProperty("Authorization", auth); get.setRequestProperty("Accept", "application/json")
+-            get.connectTimeout = 12000; get.readTimeout = 20000
++            val get = (URL("$site/wp-json/uapm/v1/tasks").openConnection() as HttpURLConnection).apply {
++                requestMethod = "GET"
++                setRequestProperty("Authorization", auth)
++                setRequestProperty("Accept", "application/json")
++                connectTimeout = 12000
++                readTimeout = 20000
++            }
+             val getCode = get.responseCode
+             val response = readResponse(get)
+             get.disconnect()
++
+             if (getCode !in 200..299) {
+-                val detail = try { JSONObject(response).optString("message") } catch (_: Exception) { response.take(180) }
+-                report("Помилка отримання задач: HTTP $getCode. $detail")
++                report("Помилка отримання задач: " + formatHttpError(getCode, response))
+                 return if (getCode == 408 || getCode == 429 || getCode >= 500) Result.retry() else Result.failure()
+             }
++
+             val serverTasks = JSONObject(response).optJSONArray("tasks")
+-            if (serverTasks == null) { report("Сервер повернув відповідь без списку задач."); return Result.failure() }
+-            if (serverTasks != null) for (i in 0 until serverTasks.length()) store.mergeServer(serverTasks.getJSONObject(i))
+-            for (task in store.pending()) {
+-                val post = URL("$site/wp-json/uapm/v1/tasks").openConnection() as HttpURLConnection
+-                post.requestMethod = "POST"; post.doOutput = true; post.setRequestProperty("Authorization", auth)
+-                post.setRequestProperty("Content-Type", "application/json; charset=utf-8"); post.connectTimeout = 15000; post.readTimeout = 20000
+-                post.outputStream.use { it.write(task.toString().toByteArray()) }
++            if (serverTasks == null) {
++                report("Сервер повернув відповідь без списку задач.")
++                return Result.failure()
++            }
++
++            for (i in 0 until serverTasks.length()) {
++                store.mergeServer(serverTasks.getJSONObject(i))
++            }
++
++            val pending = store.pending()
++            var pushed = 0
++            for (task in pending) {
++                val post = (URL("$site/wp-json/uapm/v1/tasks").openConnection() as HttpURLConnection).apply {
++                    requestMethod = "POST"
++                    doOutput = true
++                    setRequestProperty("Authorization", auth)
++                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
++                    setRequestProperty("Accept", "application/json")
++                    connectTimeout = 15000
++                    readTimeout = 20000
++                }
++                post.outputStream.use { it.write(task.toString().toByteArray(Charsets.UTF_8)) }
+                 val code = post.responseCode
++                val body = readResponse(post)
++                post.disconnect()
++
+                 if (code in 200..299) {
+-                    val body = readResponse(post)
+-                    val saved = JSONObject(body).optJSONObject("task")
+-                    if (saved != null) store.markSynced(task.getString("uuid"), saved.optInt("revision",1))
++                    val saved = try { JSONObject(body).optJSONObject("task") } catch (_: Exception) { null }
++                    if (saved != null) {
++                        store.markSynced(task.getString("uuid"), saved.optInt("revision", 1))
++                    } else {
++                        store.markSynced(task.getString("uuid"), task.optInt("revision", 0) + 1)
++                    }
++                    pushed++
+                 } else if (code == 409) {
+-                    post.disconnect()
++                    report("Конфлікт версій задачі під час синхронізації (HTTP 409).")
+                     return Result.retry()
+                 } else {
+-                    val errorBody = readResponse(post)
+-                    val detail = try { JSONObject(errorBody).optString("message") } catch (_: Exception) { errorBody.take(180) }
+-                    report("Помилка надсилання задачі: HTTP $code. $detail")
+-                    post.disconnect()
++                    report("Помилка надсилання задачі: " + formatHttpError(code, body))
+                     return if (code == 408 || code == 429 || code >= 500) Result.retry() else Result.failure()
+                 }
+-                post.disconnect()
+             }
+-            report("Синхронізацію завершено. Отримано задач: " + (serverTasks?.length() ?: 0))
++
++            report("Синхронізацію завершено. Отримано: ${serverTasks.length()}, надіслано: $pushed.")
+             Result.success()
+         } catch (e: Exception) {
+             report("Помилка з'єднання: " + (e.message ?: e.javaClass.simpleName) + ". Повторю спробу.")
+diff --git a/android/app/src/main/java/ua/uaserver/projectmanager/TaskStore.kt b/android/app/src/main/java/ua/uaserver/projectmanager/TaskStore.kt
+index d0b807c..7b0b645 100644
+--- a/android/app/src/main/java/ua/uaserver/projectmanager/TaskStore.kt
++++ b/android/app/src/main/java/ua/uaserver/projectmanager/TaskStore.kt
+@@ -4,72 +4,230 @@ import android.content.ContentValues
+ import android.content.Context
+ import android.database.sqlite.SQLiteDatabase
+ import android.database.sqlite.SQLiteOpenHelper
++import org.json.JSONArray
+ import org.json.JSONObject
+ import java.util.UUID
+ 
+ data class LocalTask(
+-    val uuid: String, val title: String, val description: String, val notes: String,
+-    val executor: String, val status: String, val revision: Int, val pending: Boolean
++    val uuid: String,
++    val title: String,
++    val description: String,
++    val notes: String,
++    val executor: String,
++    val status: String,
++    val revision: Int,
++    val pending: Boolean,
++    val projectId: Int = 0
+ )
+ 
+-class TaskStore(context: Context) : SQLiteOpenHelper(context, "uapm_tasks.db", null, 1) {
++class TaskStore(context: Context) : SQLiteOpenHelper(context, "uapm_tasks.db", null, 2) {
+     override fun onCreate(db: SQLiteDatabase) {
+-        db.execSQL("""CREATE TABLE tasks(
+-            uuid TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+-            notes TEXT NOT NULL DEFAULT '', executor TEXT NOT NULL DEFAULT '',
+-            status TEXT NOT NULL DEFAULT 'pending', revision INTEGER NOT NULL DEFAULT 0,
+-            pending INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0
+-        )""")
++        db.execSQL(
++            """CREATE TABLE tasks(
++                uuid TEXT PRIMARY KEY,
++                title TEXT NOT NULL,
++                description TEXT NOT NULL DEFAULT '',
++                notes TEXT NOT NULL DEFAULT '',
++                executor TEXT NOT NULL DEFAULT '',
++                status TEXT NOT NULL DEFAULT 'pending',
++                revision INTEGER NOT NULL DEFAULT 0,
++                pending INTEGER NOT NULL DEFAULT 1,
++                deleted INTEGER NOT NULL DEFAULT 0,
++                project_id INTEGER NOT NULL DEFAULT 0
++            )"""
++        )
+     }
+-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
++
++    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
++        if (oldVersion < 2) {
++            try {
++                db.execSQL("ALTER TABLE tasks ADD COLUMN project_id INTEGER NOT NULL DEFAULT 0")
++            } catch (_: Exception) {
++                // Column already present
++            }
++        }
++    }
++
+     fun all(): List<LocalTask> {
+         val out = mutableListOf<LocalTask>()
+-        readableDatabase.rawQuery("SELECT * FROM tasks WHERE deleted=0 ORDER BY status='completed', rowid DESC", null).use { c ->
+-            while (c.moveToNext()) out += LocalTask(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4),c.getString(5),c.getInt(6),c.getInt(7)==1)
++        readableDatabase.rawQuery(
++            "SELECT uuid, title, description, notes, executor, status, revision, pending, project_id FROM tasks WHERE deleted=0 ORDER BY status='completed', rowid DESC",
++            null
++        ).use { c ->
++            while (c.moveToNext()) {
++                out += LocalTask(
++                    uuid = c.getString(0),
++                    title = c.getString(1),
++                    description = c.getString(2),
++                    notes = c.getString(3),
++                    executor = c.getString(4),
++                    status = c.getString(5),
++                    revision = c.getInt(6),
++                    pending = c.getInt(7) == 1,
++                    projectId = c.getInt(8)
++                )
++            }
+         }
+         return out
+     }
++
++    fun countPending(): Int {
++        readableDatabase.rawQuery("SELECT COUNT(*) FROM tasks WHERE pending=1 AND deleted=0", null).use { c ->
++            return if (c.moveToFirst()) c.getInt(0) else 0
++        }
++    }
++
+     fun add(title: String, description: String, notes: String, executor: String) {
+         val v = ContentValues().apply {
+-            put("uuid", UUID.randomUUID().toString()); put("title", title); put("description", description)
+-            put("notes", notes); put("executor", executor); put("status", "pending"); put("revision", 0); put("pending", 1)
++            put("uuid", UUID.randomUUID().toString())
++            put("title", title)
++            put("description", description)
++            put("notes", notes)
++            put("executor", executor)
++            put("status", "pending")
++            put("revision", 0)
++            put("pending", 1)
++            put("deleted", 0)
++            put("project_id", 0)
+         }
+         writableDatabase.insertWithOnConflict("tasks", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+     }
++
+     fun update(uuid: String, title: String, description: String, notes: String, executor: String) {
+         val v = ContentValues().apply {
+-            put("title", title); put("description", description); put("notes", notes)
+-            put("executor", executor); put("pending", 1)
++            put("title", title)
++            put("description", description)
++            put("notes", notes)
++            put("executor", executor)
++            put("pending", 1)
+         }
+         writableDatabase.update("tasks", v, "uuid=?", arrayOf(uuid))
+     }
++
+     fun setStatus(uuid: String, status: String) {
+-        writableDatabase.execSQL("UPDATE tasks SET status=?, pending=1 WHERE uuid=?", arrayOf(status, uuid))
++        val v = ContentValues().apply {
++            put("status", status)
++            put("pending", 1)
++        }
++        writableDatabase.update("tasks", v, "uuid=?", arrayOf(uuid))
+     }
++
+     fun pending(): List<JSONObject> {
+         val out = mutableListOf<JSONObject>()
+-        readableDatabase.rawQuery("SELECT * FROM tasks WHERE pending=1 AND deleted=0", null).use { c ->
+-            while(c.moveToNext()) out += JSONObject().put("uuid",c.getString(0)).put("title",c.getString(1))
+-                .put("description",c.getString(2)).put("notes",c.getString(3)).put("executor",c.getString(4))
+-                .put("status",c.getString(5)).put("revision",c.getInt(6))
++        readableDatabase.rawQuery(
++            "SELECT uuid, title, description, notes, executor, status, revision, project_id FROM tasks WHERE pending=1 AND deleted=0",
++            null
++        ).use { c ->
++            while (c.moveToNext()) {
++                val obj = JSONObject()
++                    .put("uuid", c.getString(0))
++                    .put("title", c.getString(1))
++                    .put("description", c.getString(2))
++                    .put("notes", c.getString(3))
++                    .put("executor", c.getString(4))
++                    .put("status", c.getString(5))
++                    .put("revision", c.getInt(6))
++                val pid = c.getInt(7)
++                if (pid > 0) obj.put("project_id", pid)
++                out += obj
++            }
+         }
+         return out
+     }
++
+     fun markSynced(uuid: String, revision: Int) {
+-        val v = ContentValues().apply { put("revision", revision); put("pending", 0) }
++        val v = ContentValues().apply {
++            put("revision", revision)
++            put("pending", 0)
++        }
+         writableDatabase.update("tasks", v, "uuid=?", arrayOf(uuid))
+     }
++
+     fun mergeServer(obj: JSONObject) {
+         val uuid = obj.optString("uuid")
+         if (uuid.isBlank()) return
+-        val local = readableDatabase.rawQuery("SELECT pending FROM tasks WHERE uuid=?", arrayOf(uuid)).use { if(it.moveToFirst()) it.getInt(0)==1 else false }
+-        if (local) return
++        val localPending = readableDatabase.rawQuery(
++            "SELECT pending FROM tasks WHERE uuid=?",
++            arrayOf(uuid)
++        ).use { if (it.moveToFirst()) it.getInt(0) == 1 else false }
++        if (localPending) return
++
++        val deletedStr = if (obj.isNull("deleted_at")) "" else obj.optString("deleted_at", "")
++        val isDeleted = deletedStr.isNotBlank() && !deletedStr.equals("null", ignoreCase = true)
++
+         val v = ContentValues().apply {
+-            put("uuid", uuid); put("title", obj.optString("title")); put("description", obj.optString("description"))
+-            put("notes", obj.optString("notes")); put("executor", obj.optString("executor"))
+-            put("status", obj.optString("status","pending")); put("revision", obj.optInt("revision",1)); put("pending",0)
+-            put("deleted", if(obj.isNull("deleted_at")) 0 else 1)
++            put("uuid", uuid)
++            put("title", obj.optString("title"))
++            put("description", obj.optString("description"))
++            put("notes", obj.optString("notes"))
++            put("executor", obj.optString("executor"))
++            put("status", obj.optString("status", "pending").ifBlank { "pending" })
++            put("revision", obj.optInt("revision", 1))
++            put("pending", 0)
++            put("deleted", if (isDeleted) 1 else 0)
++            put("project_id", obj.optInt("project_id", 0))
+         }
+         writableDatabase.insertWithOnConflict("tasks", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+     }
++
++    fun exportJson(): String {
++        val arr = JSONArray()
++        for (t in all()) {
++            arr.put(
++                JSONObject()
++                    .put("uuid", t.uuid)
++                    .put("title", t.title)
++                    .put("description", t.description)
++                    .put("notes", t.notes)
++                    .put("executor", t.executor)
++                    .put("status", t.status)
++                    .put("revision", t.revision)
++                    .put("pending", t.pending)
++                    .put("project_id", t.projectId)
++            )
++        }
++        return JSONObject()
++            .put("app", "ua-project-manager-android")
++            .put("version", "1.2.19")
++            .put("tasks", arr)
++            .toString(2)
++    }
++
++    fun importJson(raw: String): Int {
++        val trimmed = raw.trim()
++        val arr = if (trimmed.startsWith("[")) {
++            JSONArray(trimmed)
++        } else {
++            JSONObject(trimmed).optJSONArray("tasks") ?: JSONArray()
++        }
++        var imported = 0
++        val db = writableDatabase
++        db.beginTransaction()
++        try {
++            for (i in 0 until arr.length()) {
++                val obj = arr.optJSONObject(i) ?: continue
++                val title = obj.optString("title").trim()
++                if (title.isEmpty()) continue
++                val uuid = obj.optString("uuid").trim().ifEmpty { UUID.randomUUID().toString() }
++                val v = ContentValues().apply {
++                    put("uuid", uuid)
++                    put("title", title)
++                    put("description", obj.optString("description", ""))
++                    put("notes", obj.optString("notes", ""))
++                    put("executor", obj.optString("executor", ""))
++                    put("status", obj.optString("status", "pending").ifBlank { "pending" })
++                    put("revision", obj.optInt("revision", 0))
++                    put("pending", 1)
++                    put("deleted", 0)
++                    put("project_id", obj.optInt("project_id", 0))
++                }
++                db.insertWithOnConflict("tasks", null, v, SQLiteDatabase.CONFLICT_REPLACE)
++                imported++
++            }
++            db.setTransactionSuccessful()
++        } finally {
++            db.endTransaction()
++        }
++        return imported
++    }
+ }
+diff --git a/includes/class-uapm-projects.php b/includes/class-uapm-projects.php
+index 294c96c..adb2e16 100644
+--- a/includes/class-uapm-projects.php
++++ b/includes/class-uapm-projects.php
+@@ -86,8 +86,8 @@ final class UAPM_Projects {
+                 'author' => $prepared['author'],
+                 'website_url' => $prepared['website_url'],
+                 'documentation_url' => $prepared['documentation_url'],
+-                'github_repository' => array_key_exists('github_repository', $data) ? $prepared['github_repository'] : (string) $existing->github_repository,
+-                'github_branch' => array_key_exists('github_branch', $data) ? $prepared['github_branch'] : ((string) $existing->github_branch !== '' ? (string) $existing->github_branch : 'main'),
++                'github_repository' => $prepared['github_repository'],
++                'github_branch' => $prepared['github_branch'] !== '' ? $prepared['github_branch'] : 'main',
+                 'logo_url' => $prepared['logo_url'],
+                 'created_at' => $now,
+                 'updated_at' => $now,
+diff --git a/includes/class-uapm-rest-api.php b/includes/class-uapm-rest-api.php
+index 4b2a9a6..3ae2e2d 100644
+--- a/includes/class-uapm-rest-api.php
++++ b/includes/class-uapm-rest-api.php
+@@ -124,27 +124,7 @@ final class UAPM_REST_API {
+             }
+         }
+ 
+-        $tasks = array();
+-        $tasks_table = $wpdb->prefix . 'uapm_tasks';
+-        if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($tasks_table))) === $tasks_table) {
+-            $rows = $wpdb->get_results("SELECT * FROM {$tasks_table} WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 500", ARRAY_A);
+-            foreach ((array) $rows as $row) {
+-                $tasks[] = array(
+-                    'id' => (int) $row['id'],
+-                    'uuid' => (string) ($row['task_uuid'] ?? ''),
+-                    'project_id' => (int) ($row['project_id'] ?? 0),
+-                    'title' => (string) ($row['title'] ?? ''),
+-                    'description' => (string) ($row['description'] ?? ''),
+-                    'notes' => (string) ($row['notes'] ?? ''),
+-                    'executor' => (string) ($row['executor'] ?? ''),
+-                    'status' => (string) ($row['status'] ?? 'pending'),
+-                    'due_date' => (string) ($row['due_date'] ?? ''),
+-                    'completed_at' => (string) ($row['completed_at'] ?? ''),
+-                    'revision' => (int) ($row['revision'] ?? 1),
+-                    'updated_at' => (string) ($row['updated_at'] ?? ''),
+-                );
+-            }
+-        }
++        $tasks = self::fetch_tasks_list();
+ 
+         $advertising = array();
+         $ad_blocks = $wpdb->prefix . 'uapm_ad_blocks';
+@@ -219,26 +199,74 @@ final class UAPM_REST_API {
+         );
+     }
+ 
++    private static function fetch_tasks_list() {
++        global $wpdb;
++        if (class_exists('UAPM_Task_Sync')) {
++            UAPM_Task_Sync::ensure_schema();
++        }
++        $tasks = array();
++        $tasks_table = $wpdb->prefix . 'uapm_tasks';
++        if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($tasks_table))) !== $tasks_table) {
++            return $tasks;
++        }
++
++        $cols = $wpdb->get_col("SHOW COLUMNS FROM {$tasks_table}", 0);
++        $cols = is_array($cols) ? $cols : array();
++        $where = in_array('deleted_at', $cols, true) ? 'WHERE deleted_at IS NULL' : '';
++        $order = in_array('updated_at', $cols, true) ? 'ORDER BY updated_at DESC, id DESC' : 'ORDER BY id DESC';
++        $rows = $wpdb->get_results("SELECT * FROM {$tasks_table} {$where} {$order} LIMIT 500", ARRAY_A);
++
++        foreach ((array) $rows as $row) {
++            $uuid = (string) ($row['task_uuid'] ?? '');
++            if ($uuid === '' && in_array('task_uuid', $cols, true)) {
++                $uuid = wp_generate_uuid4();
++                $wpdb->update($tasks_table, array('task_uuid' => $uuid), array('id' => (int) $row['id']), array('%s'), array('%d'));
++            }
++            $tasks[] = array(
++                'id' => (int) $row['id'],
++                'uuid' => $uuid,
++                'project_id' => (int) ($row['project_id'] ?? 0),
++                'title' => (string) ($row['title'] ?? ''),
++                'description' => (string) ($row['description'] ?? ''),
++                'notes' => (string) ($row['notes'] ?? ''),
++                'executor' => (string) ($row['executor'] ?? ''),
++                'status' => (string) ($row['status'] ?? 'pending'),
++                'priority' => (string) ($row['priority'] ?? 'normal'),
++                'revision' => max(1, (int) ($row['revision'] ?? 1)),
++                'due_date' => isset($row['due_date']) && $row['due_date'] !== null ? (string) $row['due_date'] : '',
++                'completed_at' => isset($row['completed_at']) && $row['completed_at'] !== null ? (string) $row['completed_at'] : '',
++                'updated_at' => (string) ($row['updated_at'] ?? ''),
++                'deleted_at' => (isset($row['deleted_at']) && $row['deleted_at'] !== '' && $row['deleted_at'] !== null) ? (string) $row['deleted_at'] : null,
++            );
++        }
++
++        return $tasks;
++    }
++
+     /**
+-     * Compatibility GET endpoint for previously installed Android builds.
+-     * The legacy client expects { tasks: [...] } at /uapm/v1/tasks.
++     * Compatibility GET endpoint for Android 0.1.0+ clients.
++     * Queries only uapm_tasks directly so unrelated tables cannot break task sync.
+      */
+     public static function legacy_tasks_get($request) {
+-        $snapshot = self::mobile_snapshot();
+         return rest_ensure_response(array(
+             'success' => true,
+-            'tasks' => isset($snapshot['tasks']) && is_array($snapshot['tasks']) ? $snapshot['tasks'] : array(),
++            'server_time' => current_time('mysql'),
++            'tasks' => self::fetch_tasks_list(),
+         ));
+     }
+ 
+     /**
+-     * Compatibility POST endpoint for previously installed Android builds.
+-     * Accepts one task and returns { task: {...} }, matching the original app.
+-     * UUID-based upserts make retries safe and prevent duplicate tasks.
++     * Compatibility POST endpoint for Android 0.1.0+ clients.
++     * Accepts one task and returns { success: true, task: {...} }.
++     * Preserves existing project_id/due_date/priority and clears deleted_at on upsert.
+      */
+     public static function legacy_tasks_post($request) {
+         global $wpdb;
+ 
++        if (class_exists('UAPM_Task_Sync')) {
++            UAPM_Task_Sync::ensure_schema();
++        }
++
+         $table = $wpdb->prefix . 'uapm_tasks';
+         $exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
+         if ($exists !== $table) {
+@@ -246,57 +274,81 @@ final class UAPM_REST_API {
+         }
+ 
+         $task = $request->get_json_params();
++        if (!is_array($task)) {
++            $decoded = json_decode((string) $request->get_body(), true);
++            $task = is_array($decoded) ? $decoded : $request->get_params();
++        }
+         if (!is_array($task)) {
+             return new WP_Error('uapm_task_invalid', 'Некоректні дані завдання.', array('status' => 400));
+         }
+ 
+-        $title = sanitize_text_field($task['title'] ?? '');
++        $title = sanitize_text_field((string) ($task['title'] ?? ''));
+         if ($title === '') {
+             return new WP_Error('uapm_task_title', 'Вкажіть назву завдання.', array('status' => 400));
+         }
+ 
+-        $uuid = sanitize_text_field($task['uuid'] ?? '');
+-        if (!preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i', $uuid)) {
++        $uuid = sanitize_text_field((string) ($task['uuid'] ?? ''));
++        if (!preg_match('/^[a-f0-9-]{8,64}$/i', $uuid)) {
+             $uuid = wp_generate_uuid4();
+         }
+ 
+-        $status = sanitize_key($task['status'] ?? 'pending');
++        $status = sanitize_key((string) ($task['status'] ?? 'pending'));
+         if (!in_array($status, array('pending', 'in_progress', 'completed', 'cancelled'), true)) {
+             $status = 'pending';
+         }
+ 
++        $cols = $wpdb->get_col("SHOW COLUMNS FROM {$table}", 0);
++        $cols = is_array($cols) ? $cols : array();
++
+         $now = current_time('mysql');
+-        $existing = $wpdb->get_row(
+-            $wpdb->prepare("SELECT id, revision FROM {$table} WHERE task_uuid = %s ORDER BY id ASC LIMIT 1", $uuid),
+-            ARRAY_A
+-        );
++        $existing = in_array('task_uuid', $cols, true)
++            ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE task_uuid = %s ORDER BY id ASC LIMIT 1", $uuid), ARRAY_A)
++            : null;
++
++        $project_id = array_key_exists('project_id', $task)
++            ? absint($task['project_id'])
++            : (int) ($existing['project_id'] ?? 0);
+ 
+         $fields = array(
+-            'project_id' => absint($task['project_id'] ?? 0),
++            'project_id' => $project_id,
+             'title' => $title,
+-            'description' => wp_kses_post($task['description'] ?? ''),
+-            'notes' => sanitize_textarea_field($task['notes'] ?? ''),
+-            'executor' => sanitize_text_field($task['executor'] ?? ''),
++            'description' => wp_kses_post((string) ($task['description'] ?? '')),
++            'notes' => sanitize_textarea_field((string) ($task['notes'] ?? '')),
++            'executor' => sanitize_text_field((string) ($task['executor'] ?? '')),
+             'status' => $status,
+-            'completed_at' => $status === 'completed' ? $now : null,
++            'completed_at' => $status === 'completed' ? (!empty($existing['completed_at']) ? $existing['completed_at'] : $now) : null,
+             'updated_at' => $now,
++            'deleted_at' => null,
+         );
+ 
+         if ($existing) {
+             $fields['revision'] = max(1, (int) ($existing['revision'] ?? 1)) + 1;
+-            $saved = $wpdb->update($table, $fields, array('id' => (int) $existing['id']));
+-            $task_id = (int) $existing['id'];
+         } else {
+             $fields['task_uuid'] = $uuid;
+             $fields['revision'] = 1;
+             $fields['created_by'] = get_current_user_id();
+             $fields['created_at'] = $now;
+-            $fields['priority'] = 'normal';
+-            $fields['assigned_user_id'] = 0;
+-            $fields['due_date'] = null;
+-            $fields['deleted_at'] = null;
+-            $fields['device_id'] = '';
+-            $saved = $wpdb->insert($table, $fields);
++            $fields['priority'] = sanitize_key((string) ($task['priority'] ?? 'normal'));
++            if (!in_array($fields['priority'], array('low', 'normal', 'high', 'urgent'), true)) {
++                $fields['priority'] = 'normal';
++            }
++            $fields['assigned_user_id'] = absint($task['assigned_user_id'] ?? 0);
++            $fields['due_date'] = !empty($task['due_date']) ? sanitize_text_field((string) $task['due_date']) : null;
++            $fields['device_id'] = sanitize_text_field(substr((string) ($task['device_id'] ?? ''), 0, 64));
++        }
++
++        $filtered = array();
++        foreach ($fields as $col => $val) {
++            if (in_array($col, $cols, true)) {
++                $filtered[$col] = $val;
++            }
++        }
++
++        if ($existing) {
++            $saved = $wpdb->update($table, $filtered, array('id' => (int) $existing['id']));
++            $task_id = (int) $existing['id'];
++        } else {
++            $saved = $wpdb->insert($table, $filtered);
+             $task_id = (int) $wpdb->insert_id;
+         }
+ 
+@@ -316,17 +368,19 @@ final class UAPM_REST_API {
+             'success' => true,
+             'task' => array(
+                 'id' => (int) $row['id'],
+-                'uuid' => (string) $row['task_uuid'],
+-                'project_id' => (int) $row['project_id'],
++                'uuid' => (string) ($row['task_uuid'] ?? $uuid),
++                'project_id' => (int) ($row['project_id'] ?? 0),
+                 'title' => (string) $row['title'],
+                 'description' => (string) ($row['description'] ?? ''),
+                 'notes' => (string) ($row['notes'] ?? ''),
+                 'executor' => (string) ($row['executor'] ?? ''),
+-                'status' => (string) $row['status'],
+-                'revision' => (int) ($row['revision'] ?? 1),
+-                'due_date' => (string) ($row['due_date'] ?? ''),
+-                'completed_at' => (string) ($row['completed_at'] ?? ''),
+-                'updated_at' => (string) $row['updated_at'],
++                'status' => (string) ($row['status'] ?? 'pending'),
++                'priority' => (string) ($row['priority'] ?? 'normal'),
++                'revision' => max(1, (int) ($row['revision'] ?? 1)),
++                'due_date' => isset($row['due_date']) && $row['due_date'] !== null ? (string) $row['due_date'] : '',
++                'completed_at' => isset($row['completed_at']) && $row['completed_at'] !== null ? (string) $row['completed_at'] : '',
++                'updated_at' => (string) ($row['updated_at'] ?? $now),
++                'deleted_at' => null,
+             ),
+         ));
+     }
+@@ -371,37 +425,60 @@ final class UAPM_REST_API {
+         }
+ 
+         // 2. Tasks
++        if (class_exists('UAPM_Task_Sync')) {
++            UAPM_Task_Sync::ensure_schema();
++        }
+         $tasks_table = $wpdb->prefix . 'uapm_tasks';
+         if (!empty($payload['tasks']) && is_array($payload['tasks']) && $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($tasks_table))) === $tasks_table) {
++            $task_cols = $wpdb->get_col("SHOW COLUMNS FROM {$tasks_table}", 0);
++            $task_cols = is_array($task_cols) ? $task_cols : array();
+             foreach ($payload['tasks'] as $t) {
+                 if (!is_array($t)) continue;
+                 $uuid = sanitize_text_field($t['uuid'] ?? '');
+                 $title = sanitize_text_field($t['title'] ?? '');
+                 if ($title === '') continue;
+-                $status = in_array($t['status'] ?? 'pending', array('pending', 'in_progress', 'completed'), true) ? $t['status'] : 'pending';
+-                $existing = $uuid ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$tasks_table} WHERE task_uuid=%s LIMIT 1", $uuid), ARRAY_A) : null;
++                $status = in_array($t['status'] ?? 'pending', array('pending', 'in_progress', 'completed', 'cancelled'), true) ? $t['status'] : 'pending';
++                $existing = ($uuid && in_array('task_uuid', $task_cols, true))
++                    ? $wpdb->get_row($wpdb->prepare("SELECT * FROM {$tasks_table} WHERE task_uuid=%s LIMIT 1", $uuid), ARRAY_A)
++                    : null;
+                 $fields = array(
+-                    'project_id' => absint($t['project_id'] ?? 0),
++                    'project_id' => array_key_exists('project_id', $t) ? absint($t['project_id']) : (int) ($existing['project_id'] ?? 0),
+                     'title' => $title,
+-                    'description' => sanitize_textarea_field($t['description'] ?? ''),
++                    'description' => wp_kses_post($t['description'] ?? ''),
+                     'notes' => sanitize_textarea_field($t['notes'] ?? ''),
+                     'executor' => sanitize_text_field($t['executor'] ?? ''),
+                     'status' => $status,
+-                    'completed_at' => $status === 'completed' ? $now : null,
++                    'completed_at' => $status === 'completed' ? (!empty($existing['completed_at']) ? $existing['completed_at'] : $now) : null,
+                     'updated_at' => $now,
++                    'deleted_at' => null,
+                 );
+                 if ($existing) {
+-                    $fields['revision'] = ((int) ($existing['revision'] ?? 1)) + 1;
+-                    $wpdb->update($tasks_table, $fields, array('id' => (int) $existing['id']));
+-                    $applied++;
++                    $fields['revision'] = max(1, (int) ($existing['revision'] ?? 1)) + 1;
+                 } else {
+-                    if ($uuid === '') $uuid = wp_generate_uuid4();
++                    if ($uuid === '' || !preg_match('/^[a-f0-9-]{8,64}$/i', $uuid)) {
++                        $uuid = wp_generate_uuid4();
++                    }
+                     $fields['task_uuid'] = $uuid;
+                     $fields['revision'] = 1;
++                    $fields['priority'] = 'normal';
++                    $fields['assigned_user_id'] = 0;
+                     $fields['created_by'] = get_current_user_id();
+                     $fields['created_at'] = $now;
+-                    $wpdb->insert($tasks_table, $fields);
+-                    $applied++;
++                }
++                $filtered = array();
++                foreach ($fields as $col => $val) {
++                    if (in_array($col, $task_cols, true)) {
++                        $filtered[$col] = $val;
++                    }
++                }
++                if ($existing) {
++                    if (false !== $wpdb->update($tasks_table, $filtered, array('id' => (int) $existing['id']))) {
++                        $applied++;
++                    }
++                } else {
++                    if ($wpdb->insert($tasks_table, $filtered)) {
++                        $applied++;
++                    }
+                 }
+             }
+         }
+diff --git a/includes/class-uapm-task-sync.php b/includes/class-uapm-task-sync.php
+index 88f5791..9c5f4f7 100644
+--- a/includes/class-uapm-task-sync.php
++++ b/includes/class-uapm-task-sync.php
+@@ -1,6 +1,6 @@
+ <?php
+ /**
+- * Task synchronization API for the UA Project Manager Android client.
++ * Task synchronization schema & single-item PUT/DELETE API for UA Project Manager.
+  *
+  * Uses WordPress Application Password authentication over HTTPS.
+  * Offline clients keep UUIDs and revisions; stale writes are rejected with HTTP 409.
+@@ -12,29 +12,41 @@ if (!defined('ABSPATH')) {
+ final class UAPM_Task_Sync {
+     const REST_NAMESPACE = 'uapm/v1';
+ 
++    private static $schema_checked = false;
++
+     public static function init() {
+         add_action('init', array(__CLASS__, 'upgrade_schema'), 25);
+         add_action('rest_api_init', array(__CLASS__, 'register_routes'));
+     }
+ 
+     public static function upgrade_schema() {
+-        if (get_option('uapm_task_sync_db_version') === '1.1') {
+-            return;
++        self::ensure_schema();
++    }
++
++    /**
++     * Always inspect live database columns once per request so partially migrated
++     * sites (e.g. option set to 1.1 while deleted_at/task_uuid are missing) self-heal.
++     */
++    public static function ensure_schema($force = false) {
++        if (self::$schema_checked && !$force) {
++            return true;
+         }
++        self::$schema_checked = true;
++
+         global $wpdb;
+ 
+         $table = $wpdb->prefix . 'uapm_tasks';
+         $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
+         if ($found !== $table) {
+-            return;
++            if (class_exists('UAPM_Tasks')) {
++                UAPM_Tasks::install_schema();
++            }
++            $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
++            if ($found !== $table) {
++                return false;
++            }
+         }
+ 
+-        /*
+-         * Do not use dbDelta() for this extension. The base task table is
+-         * created by UAPM_Tasks; dbDelta() here could attempt to add columns
+-         * and indexes that already exist on sites upgraded from earlier builds.
+-         * Inspect the live schema and add only missing elements.
+-         */
+         $required_columns = array(
+             'task_uuid' => "char(36) NOT NULL DEFAULT ''",
+             'revision' => 'bigint(20) unsigned NOT NULL DEFAULT 1',
+@@ -42,6 +54,9 @@ final class UAPM_Task_Sync {
+             'notes' => 'longtext NULL',
+             'device_id' => "varchar(64) NOT NULL DEFAULT ''",
+             'deleted_at' => 'datetime NULL',
++            'created_by' => 'bigint(20) unsigned NOT NULL DEFAULT 0',
++            'due_date' => 'datetime NULL',
++            'completed_at' => 'datetime NULL',
+         );
+ 
+         $existing_columns = $wpdb->get_col("SHOW COLUMNS FROM {$table}", 0);
+@@ -77,7 +92,7 @@ final class UAPM_Task_Sync {
+         }
+ 
+         foreach ($required_indexes as $index_name => $columns_sql) {
+-            if (in_array($index_name, $existing_indexes, true)) {
++            if (in_array($index_name, $existing_indexes, true) || !in_array($index_name, $existing_columns, true)) {
+                 continue;
+             }
+ 
+@@ -95,8 +110,8 @@ final class UAPM_Task_Sync {
+             }
+         }
+ 
+-        if ($complete) {
+-            update_option('uapm_task_sync_db_version', '1.1', false);
++        if ($complete && get_option('uapm_task_sync_db_version') !== '1.2') {
++            update_option('uapm_task_sync_db_version', '1.2', false);
+         }
+ 
+         if (in_array('task_uuid', $existing_columns, true)) {
+@@ -111,23 +126,25 @@ final class UAPM_Task_Sync {
+                 );
+             }
+         }
++
++        if (in_array('revision', $existing_columns, true)) {
++            $wpdb->query("UPDATE {$table} SET revision = 1 WHERE revision IS NULL OR revision < 1");
++        }
++
++        return true;
+     }
+ 
+-    public static function register_routes() {
+-        register_rest_route(self::REST_NAMESPACE, '/tasks', array(
+-            array(
+-                'methods' => WP_REST_Server::READABLE,
+-                'callback' => array(__CLASS__, 'list_tasks'),
+-                'permission_callback' => array(__CLASS__, 'permissions'),
+-            ),
+-            array(
+-                'methods' => WP_REST_Server::CREATABLE,
+-                'callback' => array(__CLASS__, 'save_task'),
+-                'permission_callback' => array(__CLASS__, 'permissions'),
+-            ),
+-        ));
++    public static function get_columns() {
++        global $wpdb;
++        self::ensure_schema();
++        $table = $wpdb->prefix . 'uapm_tasks';
++        $cols = $wpdb->get_col("SHOW COLUMNS FROM {$table}", 0);
++        return is_array($cols) ? $cols : array();
++    }
+ 
+-        register_rest_route(self::REST_NAMESPACE, '/tasks/(?P<uuid>[a-fA-F0-9-]{36})', array(
++    public static function register_routes() {
++        // /uapm/v1/tasks (GET, POST) is registered once in UAPM_REST_API to avoid duplicate route collisions.
++        register_rest_route(self::REST_NAMESPACE, '/tasks/(?P<uuid>[a-fA-F0-9-]{8,64})', array(
+             array(
+                 'methods' => 'PUT',
+                 'callback' => array(__CLASS__, 'save_task'),
+@@ -151,69 +168,46 @@ final class UAPM_Task_Sync {
+         return true;
+     }
+ 
+-    public static function list_tasks($request) {
+-        global $wpdb;
+-        $table = $wpdb->prefix . 'uapm_tasks';
+-        $since = sanitize_text_field((string) $request->get_param('since'));
+-        $where = array('1=1');
+-        $params = array();
+-
+-        if ($since !== '') {
+-            $date = strtotime($since);
+-            if ($date) {
+-                $where[] = 'updated_at >= %s';
+-                $params[] = gmdate('Y-m-d H:i:s', $date);
+-            }
+-        }
+-
+-        if (!current_user_can('manage_options') && !current_user_can('uapm_manage_projects')) {
+-            $user_id = get_current_user_id();
+-            $where[] = '(created_by = %d OR assigned_user_id = %d)';
+-            $params[] = $user_id;
+-            $params[] = $user_id;
+-        }
+-
+-        $sql = "SELECT * FROM {$table} WHERE " . implode(' AND ', $where) . " ORDER BY updated_at ASC LIMIT 500";
+-        $rows = $params ? $wpdb->get_results($wpdb->prepare($sql, $params), ARRAY_A) : $wpdb->get_results($sql, ARRAY_A);
+-        return rest_ensure_response(array(
+-            'success' => true,
+-            'server_time' => current_time('mysql', true),
+-            'tasks' => array_map(array(__CLASS__, 'format_task'), (array) $rows),
+-        ));
+-    }
+-
+-    private static function format_task($row) {
++    public static function format_task($row) {
++        $deleted = isset($row['deleted_at']) && $row['deleted_at'] !== '' ? $row['deleted_at'] : null;
+         return array(
+-            'uuid' => (string) $row['task_uuid'],
+-            'id' => (int) $row['id'],
+-            'project_id' => (int) $row['project_id'],
+-            'title' => (string) $row['title'],
+-            'description' => (string) $row['description'],
+-            'notes' => (string) $row['notes'],
+-            'executor' => (string) $row['executor'],
+-            'status' => (string) $row['status'],
+-            'priority' => (string) $row['priority'],
+-            'assigned_user_id' => (int) $row['assigned_user_id'],
+-            'created_by' => (int) $row['created_by'],
+-            'due_date' => $row['due_date'],
+-            'completed_at' => $row['completed_at'],
+-            'updated_at' => $row['updated_at'],
+-            'revision' => (int) $row['revision'],
+-            'device_id' => (string) $row['device_id'],
+-            'deleted_at' => $row['deleted_at'],
++            'uuid' => (string) ($row['task_uuid'] ?? ''),
++            'id' => (int) ($row['id'] ?? 0),
++            'project_id' => (int) ($row['project_id'] ?? 0),
++            'title' => (string) ($row['title'] ?? ''),
++            'description' => (string) ($row['description'] ?? ''),
++            'notes' => (string) ($row['notes'] ?? ''),
++            'executor' => (string) ($row['executor'] ?? ''),
++            'status' => (string) ($row['status'] ?? 'pending'),
++            'priority' => (string) ($row['priority'] ?? 'normal'),
++            'assigned_user_id' => (int) ($row['assigned_user_id'] ?? 0),
++            'created_by' => (int) ($row['created_by'] ?? 0),
++            'due_date' => isset($row['due_date']) && $row['due_date'] !== null ? (string) $row['due_date'] : '',
++            'completed_at' => isset($row['completed_at']) && $row['completed_at'] !== null ? (string) $row['completed_at'] : '',
++            'updated_at' => (string) ($row['updated_at'] ?? ''),
++            'revision' => max(1, (int) ($row['revision'] ?? 1)),
++            'device_id' => (string) ($row['device_id'] ?? ''),
++            'deleted_at' => $deleted,
+         );
+     }
+ 
+     public static function save_task($request) {
+         global $wpdb;
++        self::ensure_schema();
+         $table = $wpdb->prefix . 'uapm_tasks';
++        $cols = self::get_columns();
++
+         $data = $request->get_json_params();
+         if (!is_array($data)) {
+-            $data = $request->get_params();
++            $raw = json_decode((string) $request->get_body(), true);
++            $data = is_array($raw) ? $raw : $request->get_params();
++        }
++        if (!is_array($data)) {
++            $data = array();
+         }
+ 
+         $uuid = sanitize_text_field((string) ($request->get_param('uuid') ?: ($data['uuid'] ?? '')));
+-        if (!$uuid || !wp_is_uuid($uuid)) {
++        if (!$uuid || !preg_match('/^[a-f0-9-]{8,64}$/i', $uuid)) {
+             return new WP_Error('uapm_task_uuid', 'Некоректний UUID задачі.', array('status' => 400));
+         }
+ 
+@@ -225,7 +219,7 @@ final class UAPM_Task_Sync {
+         $existing = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE task_uuid = %s LIMIT 1", $uuid), ARRAY_A);
+         $client_revision = absint($data['revision'] ?? 0);
+ 
+-        if ($existing && $client_revision !== (int) $existing['revision']) {
++        if ($existing && $client_revision > 0 && $client_revision !== (int) ($existing['revision'] ?? 1)) {
+             return new WP_REST_Response(array(
+                 'success' => false,
+                 'conflict' => true,
+@@ -238,23 +232,25 @@ final class UAPM_Task_Sync {
+         if (!in_array($status, array('pending', 'in_progress', 'completed', 'cancelled'), true)) {
+             $status = 'pending';
+         }
+-        $priority = sanitize_key((string) ($data['priority'] ?? 'normal'));
++        $priority = sanitize_key((string) ($data['priority'] ?? ($existing['priority'] ?? 'normal')));
+         if (!in_array($priority, array('low', 'normal', 'high', 'urgent'), true)) {
+             $priority = 'normal';
+         }
+-        $due_date = sanitize_text_field((string) ($data['due_date'] ?? ''));
++        $due_date = sanitize_text_field((string) ($data['due_date'] ?? ($existing['due_date'] ?? '')));
+         if ($due_date !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/', $due_date)) {
+             return new WP_Error('uapm_task_due_date', 'Некоректна дата виконання.', array('status' => 400));
+         }
+         if ($due_date !== '' && strlen($due_date) === 10) {
+             $due_date .= ' 23:59:59';
+         }
+-        $project_id = absint($data['project_id'] ?? 0);
++        $project_id = array_key_exists('project_id', $data)
++            ? absint($data['project_id'])
++            : (int) ($existing['project_id'] ?? 0);
+         if ($project_id && class_exists('UAPM_Projects') && !UAPM_Projects::get($project_id)) {
+-            return new WP_Error('uapm_task_project', 'Проєкт не знайдено.', array('status' => 400));
++            $project_id = (int) ($existing['project_id'] ?? 0);
+         }
+ 
+-        $now = current_time('mysql', true);
++        $now = current_time('mysql');
+         $values = array(
+             'project_id' => $project_id,
+             'title' => $title,
+@@ -263,36 +259,47 @@ final class UAPM_Task_Sync {
+             'executor' => sanitize_text_field((string) ($data['executor'] ?? '')),
+             'status' => $status,
+             'priority' => $priority,
+-            'assigned_user_id' => absint($data['assigned_user_id'] ?? get_current_user_id()),
++            'assigned_user_id' => array_key_exists('assigned_user_id', $data) ? absint($data['assigned_user_id']) : (int) ($existing['assigned_user_id'] ?? get_current_user_id()),
+             'due_date' => $due_date !== '' ? $due_date : null,
+-            'completed_at' => $status === 'completed' ? ($existing['completed_at'] ?? $now) : null,
++            'completed_at' => $status === 'completed' ? (!empty($existing['completed_at']) ? $existing['completed_at'] : $now) : null,
+             'updated_at' => $now,
+-            'revision' => $existing ? ((int) $existing['revision'] + 1) : 1,
++            'revision' => $existing ? (max(1, (int) ($existing['revision'] ?? 1)) + 1) : 1,
+             'device_id' => sanitize_text_field(substr((string) ($data['device_id'] ?? ''), 0, 64)),
+             'deleted_at' => null,
+         );
+ 
+-        if ($existing) {
+-            $wpdb->update($table, $values, array('id' => (int) $existing['id']));
+-            $id = (int) $existing['id'];
+-        } else {
++        if (!$existing) {
+             $values['task_uuid'] = $uuid;
+             $values['created_by'] = get_current_user_id();
+             $values['created_at'] = $now;
+-            $wpdb->insert($table, $values);
++        }
++
++        $filtered = array();
++        foreach ($values as $col => $val) {
++            if (in_array($col, $cols, true)) {
++                $filtered[$col] = $val;
++            }
++        }
++
++        if ($existing) {
++            $saved = $wpdb->update($table, $filtered, array('id' => (int) $existing['id']));
++            $id = (int) $existing['id'];
++        } else {
++            $saved = $wpdb->insert($table, $filtered);
+             $id = (int) $wpdb->insert_id;
+         }
+ 
+-        if (!$id) {
++        if (false === $saved || !$id) {
+             return new WP_Error('uapm_task_save', 'Не вдалося зберегти задачу.', array('status' => 500));
+         }
+ 
+-        $saved = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE id = %d", $id), ARRAY_A);
+-        return rest_ensure_response(array('success' => true, 'task' => self::format_task($saved)));
++        $saved_row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE id = %d", $id), ARRAY_A);
++        return rest_ensure_response(array('success' => true, 'task' => self::format_task($saved_row)));
+     }
+ 
+     public static function delete_task($request) {
+         global $wpdb;
++        self::ensure_schema();
+         $table = $wpdb->prefix . 'uapm_tasks';
+         $uuid = sanitize_text_field((string) $request->get_param('uuid'));
+         $revision = absint($request->get_param('revision'));
+@@ -300,12 +307,13 @@ final class UAPM_Task_Sync {
+         if (!$row) {
+             return new WP_Error('uapm_task_missing', 'Задачу не знайдено.', array('status' => 404));
+         }
+-        if ($revision !== (int) $row['revision']) {
++        if ($revision > 0 && $revision !== (int) $row['revision']) {
+             return new WP_REST_Response(array('success' => false, 'conflict' => true, 'server_task' => self::format_task($row)), 409);
+         }
+-        $now = current_time('mysql', true);
+-        $wpdb->update($table, array('deleted_at' => $now, 'updated_at' => $now, 'revision' => ((int) $row['revision'] + 1)), array('id' => (int) $row['id']));
+-        return rest_ensure_response(array('success' => true, 'uuid' => $uuid, 'deleted_at' => $now, 'revision' => ((int) $row['revision'] + 1)));
++        $now = current_time('mysql');
++        $next_rev = max(1, (int) ($row['revision'] ?? 1)) + 1;
++        $wpdb->update($table, array('deleted_at' => $now, 'updated_at' => $now, 'revision' => $next_rev), array('id' => (int) $row['id']));
++        return rest_ensure_response(array('success' => true, 'uuid' => $uuid, 'deleted_at' => $now, 'revision' => $next_rev));
+     }
+ }
+ 
+diff --git a/includes/class-uapm-tasks.php b/includes/class-uapm-tasks.php
+index 09d4977..76563f9 100644
+--- a/includes/class-uapm-tasks.php
++++ b/includes/class-uapm-tasks.php
+@@ -95,6 +95,10 @@ class UAPM_Tasks {
+             return $due_date;
+         }
+ 
++        if (class_exists('UAPM_Task_Sync')) {
++            UAPM_Task_Sync::ensure_schema();
++        }
++
+         $now = current_time('mysql');
+ 
+         $result = $wpdb->insert(
+@@ -212,8 +216,14 @@ class UAPM_Tasks {
+ 
+         $where = array('1=1');
+         $params = array();
++        if (class_exists('UAPM_Task_Sync')) {
++            UAPM_Task_Sync::ensure_schema();
++        }
+         $table = $wpdb->prefix . self::TABLE;
+-        $where[] = 'deleted_at IS NULL';
++        $cols = $wpdb->get_col("SHOW COLUMNS FROM {$table}", 0);
++        if (is_array($cols) && in_array('deleted_at', $cols, true)) {
++            $where[] = 'deleted_at IS NULL';
++        }
+ 
+         if (!current_user_can('uapm_manage_projects')) {
+             $where[] = '(created_by = %d OR assigned_user_id = %d)';
+@@ -265,8 +275,12 @@ class UAPM_Tasks {
+     public static function count($status = '') {
+         global $wpdb;
+ 
++        if (class_exists('UAPM_Task_Sync')) {
++            UAPM_Task_Sync::ensure_schema();
++        }
+         $table = $wpdb->prefix . self::TABLE;
+-        $where = array('deleted_at IS NULL');
++        $cols = $wpdb->get_col("SHOW COLUMNS FROM {$table}", 0);
++        $where = (is_array($cols) && in_array('deleted_at', $cols, true)) ? array('deleted_at IS NULL') : array('1=1');
+         $params = array();
+ 
+         if (!current_user_can('uapm_manage_projects')) {
+diff --git a/readme.txt b/readme.txt
+index b2b8bb7..35cdb16 100644
+--- a/readme.txt
++++ b/readme.txt
+@@ -4,7 +4,7 @@ Tags: project management, licensing, freemius, payments, tasks, outreach
+ Requires at least: 6.0
+ Tested up to: 6.8
+ Requires PHP: 7.4
+-Stable tag: 1.2.18
++Stable tag: 1.2.19
+ License: GPLv2 or later
+ License URI: https://www.gnu.org/licenses/gpl-2.0.html
+ 
+@@ -32,6 +32,13 @@ Main capabilities:
+ 
+ == Changelog ==
+ 
++= 1.2.19 =
++* Fixed REST `/uapm/v1/tasks` route collision between `UAPM_REST_API` and `UAPM_Task_Sync`.
++* Added self-healing live column verification and automatic `task_uuid` backfill in `uapm_tasks` so existing Android `0.1.0` clients sync cleanly without losing local tasks.
++* Added HTTP Basic Auth (`HTTP_AUTHORIZATION` / `REDIRECT_HTTP_AUTHORIZATION`) restoration for WordPress Application Passwords over REST.
++* Preserved project assignments, due dates, priority, and assignee when tasks are updated from legacy Android clients.
++* Fixed Android `MainActivity` `Activity` lifecycle compile error, preserved saved Application Password on blank saves, added JSON backup export/import, bumped `versionCode = 2` (`1.2.19`), and cached CI debug keystore for in-place future APK upgrades.
++
+ = 1.2.18 =
+ * Restore backward-compatible authenticated task sync endpoints for previously installed Android app versions.
+ * Preserve the existing mobile/sync API and use UUID-based task upserts to prevent duplicate tasks during retries.
+diff --git a/ua-project-manager.php b/ua-project-manager.php
+index 9d0d6de..d63745d 100644
+--- a/ua-project-manager.php
++++ b/ua-project-manager.php
+@@ -4,7 +4,7 @@
+  * Plugin URI: https://uaserver.pp.ua/
+  * Update URI: https://github.com/portallcomua/ua-project-manager
+  * Description: Central management system for UA projects, plugins, releases, licenses, payments and integrations.
+- * Version: 1.2.18
++ * Version: 1.2.19
+  * License: GPL-2.0-or-later
+  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+  * Author: UAServer
+@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
+ }
+ 
+ if (!defined('UAPM_VERSION')) {
+-    define('UAPM_VERSION', '1.2.18');
++    define('UAPM_VERSION', '1.2.19');
+ }
+ 
+ if (!defined('UAPM_DB_VERSION')) {
+@@ -43,6 +43,38 @@ if (!defined('UAPM_BASENAME')) {
+     define('UAPM_BASENAME', plugin_basename(__FILE__));
+ }
+ 
++// Restore HTTP Basic Auth headers for WordPress Application Passwords on FastCGI/Apache/LiteSpeed hosts.
++add_filter('determine_current_user', function ($user_id) {
++    if ($user_id || (isset($_SERVER['PHP_AUTH_USER']) && $_SERVER['PHP_AUTH_USER'] !== '')) {
++        return $user_id;
++    }
++    $auth = '';
++    if (!empty($_SERVER['HTTP_AUTHORIZATION'])) {
++        $auth = (string) $_SERVER['HTTP_AUTHORIZATION'];
++    } elseif (!empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
++        $auth = (string) $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
++    } elseif (function_exists('apache_request_headers')) {
++        $headers = apache_request_headers();
++        if (is_array($headers)) {
++            foreach ($headers as $k => $v) {
++                if (strtolower((string) $k) === 'authorization') {
++                    $auth = (string) $v;
++                    break;
++                }
++            }
++        }
++    }
++    if ($auth !== '' && stripos($auth, 'Basic ') === 0) {
++        $decoded = base64_decode(substr($auth, 6), true);
++        if ($decoded !== false && strpos($decoded, ':') !== false) {
++            list($u, $pw) = explode(':', $decoded, 2);
++            $_SERVER['PHP_AUTH_USER'] = $u;
++            $_SERVER['PHP_AUTH_PW'] = $pw;
++        }
++    }
++    return $user_id;
++}, 1);
++
+ final class UAPM_Plugin {
+ 
+     private static $instance = null;

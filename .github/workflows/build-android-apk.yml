@@ -1,0 +1,68 @@
+name: Build Android APK (UA Project Manager)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm ci || npm install
+          npm run build
+          rm -rf dist/downloads dist/assets/aistudio
+
+      - name: Configure Capacitor Android wrapper
+        run: |
+          npm install --no-save @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
+          node -e 'const fs = require("fs"); fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager", webDir: "dist", server: { androidScheme: "https" }, plugins: { CapacitorHttp: { enabled: true } } }, null, 2));'
+          npx cap add android
+          npx cap copy android
+
+      - name: Build Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../UA-Project-Manager.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UA-Project-Manager-APK
+          path: UA-Project-Manager.apk
+          retention-days: 90
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete apk-latest --yes || true
+          gh release create apk-latest UA-Project-Manager.apk \
+            --title "UA Project Manager (Android APK)" \
+            --notes "Готовий Android APK для встановлення на телефон." \
+            --latest || true

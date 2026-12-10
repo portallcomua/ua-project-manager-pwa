@@ -1,0 +1,190 @@
+export type SectionId =
+  | 'home'
+  | 'projects'
+  | 'payments'
+  | 'advertising'
+  | 'tasks'
+  | 'mailings'
+  | 'settings';
+
+export interface WpCredentials {
+  siteUrl: string;
+  username: string;
+  appPassword: string;
+  autoSync: boolean;
+  autoLaunchMailings: boolean;
+  savedAt: string;
+}
+
+export interface ProjectItem {
+  localId: string;
+  id?: number;
+  project_key: string;
+  name: string;
+  description: string;
+  project_type: 'plugin' | 'theme' | 'service' | 'app' | 'other';
+  status: 'active' | 'paused' | 'archived';
+  version: string;
+  website_url: string;
+  wporg_url: string;
+  price: string;
+  support_email: string;
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export type PaymentMethodKind = 'freemius' | 'konvert' | 'other';
+export type PaymentActivationState = 'pending' | 'active' | 'revoked';
+
+export interface PaymentItem {
+  localId: string;
+  id?: number;
+  project_id: number;
+  project_name?: string;
+  method: PaymentMethodKind;
+  customer_email: string;
+  activation_target: string;
+  activation_type: 'domain' | 'email';
+  amount: string;
+  received_amount: string;
+  currency: string;
+  payment_status: 'pending' | 'paid' | 'failed' | 'refunded';
+  activation_status: PaymentActivationState;
+  environment?: 'production' | 'sandbox';
+  notes?: string;
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export interface PayBoxSettings {
+  freemius_enabled: boolean;
+  konvert_enabled: boolean;
+  konvert_default_url: string;
+  konvert_payee: string;
+  default_currency: 'UAH' | 'USD' | 'EUR';
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export interface AdItem {
+  localId: string;
+  id?: number;
+  advertiser_id?: number;
+  advertiser_name: string;
+  advertiser_email: string;
+  target_url: string;
+  banner_image: string;
+  banner_html: string;
+  monthly_price: string;
+  currency: string;
+  status: 'active' | 'paused' | 'expired';
+  start_date: string;
+  end_date: string;
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export type TaskStatus = 'pending' | 'in_progress' | 'completed';
+export type TaskPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface TaskItem {
+  uuid: string;
+  id?: number;
+  project_id: number;
+  title: string;
+  description: string;
+  notes: string;
+  executor: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  due_date: string;
+  completed_at: string;
+  revision: number;
+  updated_at: string;
+  deleted_at?: string | null;
+  dirty?: boolean;
+}
+
+export interface ContactListItem {
+  id: number;
+  name: string;
+  domain: string;
+  emails_found: number;
+  status: string;
+  updated_at: string;
+}
+
+export interface EmailTemplateItem {
+  localId: string;
+  id?: number;
+  name: string;
+  topic: string;
+  subject: string;
+  body: string;
+  is_html: boolean;
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export type MailingRunStatus =
+  | 'queued_offline'
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed';
+
+export interface MailingCampaignItem {
+  localId: string;
+  id?: number;
+  name: string;
+  list_id: number;
+  list_name: string;
+  template_id: number;
+  template_name: string;
+  auto_launch: boolean;
+  status: MailingRunStatus;
+  total: number;
+  sent: number;
+  failed: number;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export interface SyncStatusState {
+  lastSyncAt: string | null;
+  lastSyncSuccess: boolean | null;
+  lastSyncMessage: string;
+  isSyncing: boolean;
+  lastAppliedCount: number;
+  lastSyncTrigger: 'auto' | 'manual' | 'initial' | null;
+}
+
+export type SmsGatewayProvider = 'turbosms' | 'smsfly' | 'alphasms';
+
+export interface SmsAlertSettings {
+  enabled: boolean;
+  provider: SmsGatewayProvider;
+  senderName: string;
+  phones: string[];
+  notifyFreemius: boolean;
+  notifyKonvert: boolean;
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export interface WorkspaceStoreData {
+  credentials: WpCredentials | null;
+  offlineModeAccepted: boolean;
+  projects: ProjectItem[];
+  payments: PaymentItem[];
+  payBoxSettings: PayBoxSettings;
+  smsSettings: SmsAlertSettings;
+  advertising: AdItem[];
+  tasks: TaskItem[];
+  contactLists: ContactListItem[];
+  emailTemplates: EmailTemplateItem[];
+  mailingCampaigns: MailingCampaignItem[];
+  syncState: SyncStatusState;
+}

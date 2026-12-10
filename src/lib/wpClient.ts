@@ -1,0 +1,730 @@
+import type {
+  AdItem,
+  ContactListItem,
+  EmailTemplateItem,
+  MailingCampaignItem,
+  PayBoxSettings,
+  PaymentItem,
+  ProjectItem,
+  SmsAlertSettings,
+  TaskItem,
+  WpCredentials,
+  WorkspaceStoreData,
+} from '../types/uapm';
+import { generateUuid } from './storage';
+
+export interface WpConnectionResult {
+  ok: boolean;
+  userDisplayName?: string;
+  pluginVersion?: string;
+  error?: string;
+}
+
+export interface SyncExecutionResult {
+  ok: boolean;
+  message: string;
+  applied: number;
+  updatedData: WorkspaceStoreData;
+}
+
+function encodeBasicAuth(username: string, appPassword: string): string {
+  const raw = `${username}:${appPassword}`;
+  const bytes = new TextEncoder().encode(raw);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return `Basic ${btoa(binary)}`;
+}
+
+export function normalizeSiteUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
+interface HttpResult<T> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  errorText: string;
+}
+
+async function wpRequest<T>(
+  creds: WpCredentials,
+  restPath: string,
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET',
+  body?: unknown,
+): Promise<HttpResult<T>> {
+  const siteUrl = normalizeSiteUrl(creds.siteUrl);
+  const authorization = encodeBasicAuth(creds.username, creds.appPassword);
+
+  // Use Express CORS proxy when running alongside server.ts; fall back cleanly to direct REST fetch.
+  let shouldFallbackDirect = false;
+  try {
+    const proxyRes = await fetch('/api/wp-proxy', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        siteUrl,
+        path: restPath,
+        method,
+        authorization,
+        body,
+      }),
+      signal: AbortSignal.timeout(25000),
+    });
+
+    if (proxyRes.status !== 404) {
+      const text = await proxyRes.text();
+      let parsed: T | null = null;
+      try {
+        parsed = JSON.parse(text) as T;
+      } catch {
+        parsed = null;
+      }
+      const errObj = parsed as { message?: string } | null;
+      return {
+        ok: proxyRes.ok,
+        status: proxyRes.status,
+        data: parsed,
+        errorText: proxyRes.ok
+          ? ''
+          : errObj?.message || text.slice(0, 220) || `HTTP ${proxyRes.status}`,
+      };
+    }
+    shouldFallbackDirect = true;
+  } catch {
+    shouldFallbackDirect = true;
+  }
+
+  if (!shouldFallbackDirect) {
+    return { ok: false, status: 0, data: null, errorText: 'Помилка проксі-запиту.' };
+  }
+
+  try {
+    const directRes = await fetch(`${siteUrl}${restPath}`, {
+      method,
+      headers: {
+        Authorization: authorization,
+        Accept: 'application/json',
+        ...(body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(22000),
+    });
+    const text = await directRes.text();
+    let parsed: T | null = null;
+    try {
+      parsed = JSON.parse(text) as T;
+    } catch {
+      parsed = null;
+    }
+    const errObj = parsed as { message?: string } | null;
+    return {
+      ok: directRes.ok,
+      status: directRes.status,
+      data: parsed,
+      errorText: directRes.ok
+        ? ''
+        : errObj?.message || text.slice(0, 220) || `HTTP ${directRes.status}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      errorText:
+        err instanceof Error
+          ? err.message
+          : 'Не вдалося з’єднатися з WordPress. Перевірте інтернет або CORS.',
+    };
+  }
+}
+
+export async function testWpConnection(creds: WpCredentials): Promise<WpConnectionResult> {
+  const normalized = normalizeSiteUrl(creds.siteUrl);
+  if (!normalized.startsWith('https://')) {
+    return { ok: false, error: 'Вкажіть HTTPS-адресу сайту (наприклад, https://uaserver.pp.ua).' };
+  }
+  if (!creds.username.trim() || !creds.appPassword.trim()) {
+    return { ok: false, error: 'Введіть логін WordPress та пароль застосунку (Application Password).' };
+  }
+
+  const userRes = await wpRequest<{ name?: string; slug?: string }>(
+    { ...creds, siteUrl: normalized },
+    '/wp-json/wp/v2/users/me',
+    'GET',
+  );
+  if (!userRes.ok) {
+    if (userRes.status === 401 || userRes.status === 403) {
+      return {
+        ok: false,
+        error: `Невірний логін або пароль застосунку (HTTP ${userRes.status}). ${userRes.errorText}`,
+      };
+    }
+    return { ok: false, error: userRes.errorText || `Помилка авторизації (HTTP ${userRes.status})` };
+  }
+
+  const statusRes = await wpRequest<{ version?: string; success?: boolean }>(
+    { ...creds, siteUrl: normalized },
+    '/wp-json/uapm/v1/status',
+    'GET',
+  );
+  if (!statusRes.ok) {
+    return {
+      ok: false,
+      error: `Авторизацію пройдено (${userRes.data?.name || creds.username}), але UA Project Manager REST API недоступний: ${statusRes.errorText}`,
+    };
+  }
+
+  return {
+    ok: true,
+    userDisplayName: userRes.data?.name || creds.username,
+    pluginVersion: statusRes.data?.version || '',
+  };
+}
+
+export async function checkServerReachable(creds: WpCredentials): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  const res = await wpRequest<{ ok?: boolean; success?: boolean }>(
+    creds,
+    '/wp-json/uapm/v1/status',
+    'GET',
+  );
+  return res.ok;
+}
+
+interface RawMobileSnapshot {
+  success?: boolean;
+  applied?: number;
+  projects?: Array<Record<string, unknown>>;
+  tasks?: Array<Record<string, unknown>>;
+  advertising?: Array<Record<string, unknown>>;
+  payments?: Array<Record<string, unknown>>;
+  paybox_settings?: Record<string, unknown>;
+  sms_settings?: Record<string, unknown>;
+  email_templates?: Array<Record<string, unknown>>;
+  contact_lists?: Array<Record<string, unknown>>;
+  mailing_campaigns?: Array<Record<string, unknown>>;
+}
+
+function mergeProjects(serverRows: Array<Record<string, unknown>> | undefined, localRows: ProjectItem[]): ProjectItem[] {
+  const byId = new Map<number, ProjectItem>();
+  const dirtyOnly: ProjectItem[] = [];
+
+  for (const item of localRows) {
+    if (item.dirty && !item.id) {
+      dirtyOnly.push(item);
+    } else if (item.id) {
+      byId.set(item.id, item);
+    }
+  }
+
+  const merged: ProjectItem[] = [];
+  for (const row of serverRows ?? []) {
+    const id = Number(row.id ?? 0);
+    const prev = id ? byId.get(id) : undefined;
+    if (prev?.dirty) {
+      merged.push(prev);
+      byId.delete(id);
+      continue;
+    }
+    merged.push({
+      localId: prev?.localId || `srv-proj-${id}`,
+      id,
+      project_key: String(row.project_key ?? row.slug ?? ''),
+      name: String(row.name ?? ''),
+      description: String(row.description ?? ''),
+      project_type: (String(row.project_type ?? 'plugin') as ProjectItem['project_type']),
+      status: (String(row.status ?? 'active') as ProjectItem['status']),
+      version: String(row.version ?? '1.0.0'),
+      website_url: String(row.website_url ?? ''),
+      wporg_url: String(row.wporg_url ?? ''),
+      price: String(row.price ?? prev?.price ?? ''),
+      support_email: String(row.support_email ?? prev?.support_email ?? ''),
+      updated_at: String(row.updated_at ?? ''),
+      dirty: false,
+    });
+    if (id) byId.delete(id);
+  }
+
+  // Keep unsynced local-only entries
+  for (const rem of dirtyOnly) merged.unshift(rem);
+  return merged;
+}
+
+function mergePayments(serverRows: Array<Record<string, unknown>> | undefined, localRows: PaymentItem[]): PaymentItem[] {
+  const byId = new Map<number, PaymentItem>();
+  const dirtyUnsynced: PaymentItem[] = [];
+  for (const p of localRows) {
+    if (p.dirty && !p.id) dirtyUnsynced.push(p);
+    else if (p.id) byId.set(p.id, p);
+  }
+
+  const merged: PaymentItem[] = [];
+  for (const row of serverRows ?? []) {
+    const id = Number(row.id ?? 0);
+    const prev = id ? byId.get(id) : undefined;
+    if (prev?.dirty) {
+      merged.push(prev);
+      continue;
+    }
+    const rawMethod = String(row.method ?? row.payment_method ?? '').toLowerCase();
+    const method: PaymentItem['method'] =
+      rawMethod.includes('freemius')
+        ? 'freemius'
+        : rawMethod.includes('konvert') || rawMethod.includes('privat')
+          ? 'konvert'
+          : 'other';
+
+    merged.push({
+      localId: prev?.localId || `srv-pay-${id}`,
+      id,
+      project_id: Number(row.project_id ?? 0),
+      project_name: row.project_name ? String(row.project_name) : prev?.project_name,
+      method,
+      customer_email: String(row.customer_email ?? ''),
+      activation_target: String(row.activation_target ?? ''),
+      activation_type: String(row.activation_type ?? 'domain') === 'email' ? 'email' : 'domain',
+      amount: String(row.amount ?? '0'),
+      received_amount: String(row.received_amount ?? row.amount ?? '0'),
+      currency: String(row.currency ?? 'UAH'),
+      payment_status: (String(row.payment_status ?? 'pending') as PaymentItem['payment_status']),
+      activation_status: (String(row.activation_status ?? 'pending') as PaymentItem['activation_status']),
+      environment: String(row.environment ?? 'production') === 'sandbox' ? 'sandbox' : 'production',
+      notes: String(row.notes ?? prev?.notes ?? ''),
+      updated_at: String(row.updated_at ?? ''),
+      dirty: false,
+    });
+  }
+  for (const rem of dirtyUnsynced) merged.unshift(rem);
+  return merged;
+}
+
+function mergeAds(serverRows: Array<Record<string, unknown>> | undefined, localRows: AdItem[]): AdItem[] {
+  const byId = new Map<number, AdItem>();
+  const dirtyUnsynced: AdItem[] = [];
+  for (const item of localRows) {
+    if (item.dirty && !item.id) dirtyUnsynced.push(item);
+    else if (item.id) byId.set(item.id, item);
+  }
+
+  const merged: AdItem[] = [];
+  for (const row of serverRows ?? []) {
+    const id = Number(row.id ?? 0);
+    const prev = id ? byId.get(id) : undefined;
+    if (prev?.dirty) {
+      merged.push(prev);
+      continue;
+    }
+    merged.push({
+      localId: prev?.localId || `srv-ad-${id}`,
+      id,
+      advertiser_id: Number(row.advertiser_id ?? 0),
+      advertiser_name: String(row.advertiser_name ?? ''),
+      advertiser_email: String(row.advertiser_email ?? ''),
+      target_url: String(row.target_url ?? ''),
+      banner_image: String(row.banner_image ?? ''),
+      banner_html: String(row.banner_html ?? ''),
+      monthly_price: String(row.monthly_price ?? '0'),
+      currency: String(row.currency ?? 'UAH'),
+      status: (String(row.status ?? 'active') as AdItem['status']),
+      start_date: String(row.start_date ?? ''),
+      end_date: String(row.end_date ?? ''),
+      updated_at: String(row.updated_at ?? ''),
+      dirty: false,
+    });
+  }
+  for (const rem of dirtyUnsynced) merged.unshift(rem);
+  return merged;
+}
+
+function mergeTasks(serverRows: Array<Record<string, unknown>> | undefined, localRows: TaskItem[]): TaskItem[] {
+  const byUuid = new Map<string, TaskItem>();
+  for (const t of localRows) {
+    byUuid.set(t.uuid, t);
+  }
+
+  for (const row of serverRows ?? []) {
+    const uuid = String(row.uuid ?? row.task_uuid ?? '') || generateUuid();
+    const prev = byUuid.get(uuid);
+    if (prev?.dirty && prev.revision >= Number(row.revision ?? 1)) {
+      continue;
+    }
+    byUuid.set(uuid, {
+      uuid,
+      id: Number(row.id ?? 0) || undefined,
+      project_id: Number(row.project_id ?? 0),
+      title: String(row.title ?? ''),
+      description: String(row.description ?? ''),
+      notes: String(row.notes ?? ''),
+      executor: String(row.executor ?? ''),
+      status: (String(row.status ?? 'pending') as TaskItem['status']),
+      priority: (String(row.priority ?? prev?.priority ?? 'normal') as TaskItem['priority']),
+      due_date: String(row.due_date ?? ''),
+      completed_at: String(row.completed_at ?? ''),
+      revision: Number(row.revision ?? 1),
+      updated_at: String(row.updated_at ?? ''),
+      deleted_at: row.deleted_at ? String(row.deleted_at) : null,
+      dirty: false,
+    });
+  }
+
+  return Array.from(byUuid.values())
+    .filter((t) => !t.deleted_at)
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+}
+
+function mergeTemplates(serverRows: Array<Record<string, unknown>> | undefined, localRows: EmailTemplateItem[]): EmailTemplateItem[] {
+  const byId = new Map<number, EmailTemplateItem>();
+  const dirtyUnsynced: EmailTemplateItem[] = [];
+  for (const item of localRows) {
+    if (item.dirty && !item.id) dirtyUnsynced.push(item);
+    else if (item.id) byId.set(item.id, item);
+  }
+
+  const merged: EmailTemplateItem[] = [];
+  for (const row of serverRows ?? []) {
+    const id = Number(row.id ?? 0);
+    const prev = id ? byId.get(id) : undefined;
+    if (prev?.dirty) {
+      merged.push(prev);
+      continue;
+    }
+    merged.push({
+      localId: prev?.localId || `srv-tpl-${id}`,
+      id,
+      name: String(row.name ?? ''),
+      topic: String(row.topic ?? ''),
+      subject: String(row.subject ?? ''),
+      body: String(row.body ?? ''),
+      is_html: Boolean(Number(row.is_html ?? 0)),
+      updated_at: String(row.updated_at ?? ''),
+      dirty: false,
+    });
+  }
+  for (const rem of dirtyUnsynced) merged.unshift(rem);
+  return merged;
+}
+
+function mergeContactLists(serverRows: Array<Record<string, unknown>> | undefined, localRows: ContactListItem[]): ContactListItem[] {
+  if (!serverRows || serverRows.length === 0) return localRows;
+  return serverRows.map((row) => ({
+    id: Number(row.id ?? 0),
+    name: String(row.name ?? row.domain ?? `Список #${row.id}`),
+    domain: String(row.domain ?? ''),
+    emails_found: Number(row.emails_found ?? row.count ?? 0),
+    status: String(row.status ?? 'ready'),
+    updated_at: String(row.updated_at ?? ''),
+  }));
+}
+
+function mergeCampaigns(
+  serverRows: Array<Record<string, unknown>> | undefined,
+  localRows: MailingCampaignItem[],
+): MailingCampaignItem[] {
+  const byServerId = new Map<number, MailingCampaignItem>();
+  const localOnly: MailingCampaignItem[] = [];
+
+  for (const c of localRows) {
+    if (c.id) byServerId.set(c.id, c);
+    else localOnly.push(c);
+  }
+
+  const merged: MailingCampaignItem[] = [];
+  for (const row of serverRows ?? []) {
+    const id = Number(row.id ?? 0);
+    const prev = id ? byServerId.get(id) : undefined;
+    const rawStatus = String(row.status ?? 'queued');
+    const status: MailingCampaignItem['status'] =
+      rawStatus === 'running' || rawStatus === 'processing'
+        ? 'running'
+        : rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'sent'
+          ? 'completed'
+          : rawStatus === 'failed' || rawStatus === 'error'
+            ? 'failed'
+            : 'queued';
+
+    merged.push({
+      localId: prev?.localId || `srv-camp-${id}`,
+      id,
+      name: String(row.name ?? prev?.name ?? `Розсилка #${id}`),
+      list_id: Number(row.list_id ?? prev?.list_id ?? 0),
+      list_name: String(row.list_name ?? prev?.list_name ?? ''),
+      template_id: Number(row.template_id ?? prev?.template_id ?? 0),
+      template_name: String(row.template_name ?? prev?.template_name ?? ''),
+      auto_launch: true,
+      status,
+      total: Number(row.total ?? row.recipient_count ?? prev?.total ?? 0),
+      sent: Number(row.sent ?? row.sent_count ?? 0),
+      failed: Number(row.failed ?? row.failed_count ?? 0),
+      error_message: row.error_message ? String(row.error_message) : undefined,
+      created_at: String(row.created_at ?? prev?.created_at ?? ''),
+      updated_at: String(row.updated_at ?? ''),
+      dirty: false,
+    });
+  }
+
+  for (const item of localOnly) {
+    merged.unshift(item);
+  }
+  return merged;
+}
+
+export async function runFullSync(
+  data: WorkspaceStoreData,
+  trigger: 'auto' | 'manual' | 'initial',
+): Promise<SyncExecutionResult> {
+  if (!data.credentials) {
+    return {
+      ok: false,
+      message: 'Спочатку вкажіть сайт, логін і пароль застосунку WordPress.',
+      applied: 0,
+      updatedData: data,
+    };
+  }
+
+  const creds = data.credentials;
+  const dirtyProjects = data.projects.filter((p) => p.dirty);
+  const dirtyPayments = data.payments.filter((p) => p.dirty);
+  const dirtyAds = data.advertising.filter((a) => a.dirty);
+  const dirtyTasks = data.tasks.filter((t) => t.dirty);
+  const dirtyTemplates = data.emailTemplates.filter((t) => t.dirty);
+  const queuedMailings = data.mailingCampaigns.filter(
+    (c) => !c.id && (c.dirty || (c.status === 'queued_offline' && c.auto_launch)),
+  );
+
+  const hasOutgoing =
+    dirtyProjects.length > 0 ||
+    dirtyPayments.length > 0 ||
+    dirtyAds.length > 0 ||
+    dirtyTasks.length > 0 ||
+    dirtyTemplates.length > 0 ||
+    data.payBoxSettings.dirty ||
+    data.smsSettings.dirty;
+
+  let snapshotRes: HttpResult<RawMobileSnapshot>;
+  if (hasOutgoing) {
+    const payload = {
+      projects: dirtyProjects.map((p) => ({
+        server_id: p.id,
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        project_type: p.project_type,
+        status: p.status,
+        version: p.version,
+        website_url: p.website_url,
+        wporg_url: p.wporg_url,
+        price: p.price,
+        support_email: p.support_email,
+      })),
+      tasks: dirtyTasks.map((t) => ({
+        uuid: t.uuid,
+        project_id: t.project_id,
+        title: t.title,
+        description: t.description,
+        notes: t.notes,
+        executor: t.executor,
+        status: t.status,
+        priority: t.priority,
+        due_date: t.due_date,
+        deleted_at: t.deleted_at ?? null,
+      })),
+      advertising: dirtyAds.map((a) => ({
+        server_id: a.id,
+        id: a.id,
+        advertiser_name: a.advertiser_name,
+        advertiser_email: a.advertiser_email,
+        target_url: a.target_url,
+        banner_image: a.banner_image,
+        banner_html: a.banner_html,
+        monthly_price: a.monthly_price,
+        currency: a.currency,
+        start_date: a.start_date,
+        end_date: a.end_date,
+        status: a.status,
+      })),
+      payments: dirtyPayments.map((p) => ({
+        server_id: p.id,
+        id: p.id,
+        project_id: p.project_id,
+        method: p.method,
+        customer_email: p.customer_email,
+        activation_target: p.activation_target,
+        activation_type: p.activation_type,
+        amount: p.amount,
+        received_amount: p.received_amount,
+        currency: p.currency,
+        payment_status: p.payment_status,
+        activation_status: p.activation_status,
+      })),
+      email_templates: dirtyTemplates.map((t) => ({
+        server_id: t.id,
+        id: t.id,
+        name: t.name,
+        topic: t.topic,
+        subject: t.subject,
+        body: t.body,
+        is_html: t.is_html ? 1 : 0,
+      })),
+      paybox_settings: data.payBoxSettings.dirty ? data.payBoxSettings : undefined,
+      sms_settings: data.smsSettings.dirty ? data.smsSettings : undefined,
+    };
+
+    snapshotRes = await wpRequest<RawMobileSnapshot>(creds, '/wp-json/uapm/v1/mobile/sync', 'POST', payload);
+  } else {
+    snapshotRes = await wpRequest<RawMobileSnapshot>(creds, '/wp-json/uapm/v1/mobile/sync', 'GET');
+  }
+
+  if (!snapshotRes.ok || !snapshotRes.data) {
+    const failedAt = new Date().toISOString();
+    const updatedData: WorkspaceStoreData = {
+      ...data,
+      syncState: {
+        lastSyncAt: failedAt,
+        lastSyncSuccess: false,
+        lastSyncMessage: snapshotRes.errorText || `Помилка синхронізації (HTTP ${snapshotRes.status})`,
+        isSyncing: false,
+        lastAppliedCount: 0,
+        lastSyncTrigger: trigger,
+      },
+    };
+    return {
+      ok: false,
+      message: updatedData.syncState.lastSyncMessage,
+      applied: 0,
+      updatedData,
+    };
+  }
+
+  const snap = snapshotRes.data;
+  let totalApplied = Number(snap.applied ?? 0);
+
+  // Also clear dirty flags on matched synced items cleanly before merging
+  const clearedLocal: WorkspaceStoreData = {
+    ...data,
+    projects: data.projects.map((p) => (p.id ? { ...p, dirty: false } : { ...p, dirty: false })).filter((p) => Boolean(p.id)),
+    payments: data.payments.map((p) => ({ ...p, dirty: false })).filter((p) => Boolean(p.id)),
+    payBoxSettings: {
+      ...data.payBoxSettings,
+      ...(snap.paybox_settings ?? {}),
+      dirty: false,
+    } as PayBoxSettings,
+    smsSettings: {
+      ...data.smsSettings,
+      ...(snap.sms_settings ?? {}),
+      phones: Array.isArray((snap.sms_settings as { phones?: unknown })?.phones)
+        ? ((snap.sms_settings as { phones: string[] }).phones)
+        : data.smsSettings.phones,
+      dirty: false,
+    } as SmsAlertSettings,
+    advertising: data.advertising.map((a) => ({ ...a, dirty: false })).filter((a) => Boolean(a.id)),
+    tasks: data.tasks.map((t) => ({ ...t, dirty: false })),
+    emailTemplates: data.emailTemplates.map((t) => ({ ...t, dirty: false })).filter((t) => Boolean(t.id)),
+  };
+
+  let nextCampaigns = [...data.mailingCampaigns];
+  let mailingLaunchNote = '';
+
+  // Auto-launch queued offline mailings when online!
+  if (queuedMailings.length > 0) {
+    const launchRes = await wpRequest<{
+      success?: boolean;
+      campaigns?: Array<Record<string, unknown>>;
+      message?: string;
+    }>(creds, '/wp-json/uapm/v1/mailings/launch', 'POST', {
+      campaigns: queuedMailings.map((c) => ({
+        local_id: c.localId,
+        name: c.name,
+        list_id: c.list_id,
+        template_id: c.template_id,
+        auto_launch: true,
+      })),
+    });
+
+    if (launchRes.ok && launchRes.data) {
+      totalApplied += queuedMailings.length;
+      const launchedIds = new Set(queuedMailings.map((c) => c.localId));
+      nextCampaigns = nextCampaigns.filter((c) => !launchedIds.has(c.localId));
+      if (Array.isArray(launchRes.data.campaigns)) {
+        nextCampaigns = mergeCampaigns(launchRes.data.campaigns, nextCampaigns);
+      }
+    } else if (launchRes.status === 404) {
+      nextCampaigns = nextCampaigns.map((c) =>
+        queuedMailings.some((q) => q.localId === c.localId)
+          ? {
+              ...c,
+              status: 'failed',
+              error_message:
+                'На сервері ще не додано REST-маршрут /uapm/v1/mailings/launch (див. інструкцію для плагіна).',
+            }
+          : c,
+      );
+      mailingLaunchNote = ' · Розсилки очікують оновлення REST у плагіні (/mailings/launch)';
+    } else {
+      nextCampaigns = nextCampaigns.map((c) =>
+        queuedMailings.some((q) => q.localId === c.localId)
+          ? {
+              ...c,
+              status: 'failed',
+              error_message: launchRes.errorText || `HTTP ${launchRes.status}`,
+            }
+          : c,
+      );
+      mailingLaunchNote = ` · Помилка запуску розсилок: ${launchRes.errorText}`;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const updatedData: WorkspaceStoreData = {
+    ...clearedLocal,
+    projects: mergeProjects(snap.projects, clearedLocal.projects),
+    payments: mergePayments(snap.payments, clearedLocal.payments),
+    advertising: mergeAds(snap.advertising, clearedLocal.advertising),
+    tasks: mergeTasks(snap.tasks, clearedLocal.tasks),
+    contactLists: mergeContactLists(snap.contact_lists, data.contactLists),
+    emailTemplates: mergeTemplates(snap.email_templates, clearedLocal.emailTemplates),
+    mailingCampaigns: mergeCampaigns(snap.mailing_campaigns, nextCampaigns),
+    syncState: {
+      lastSyncAt: nowIso,
+      lastSyncSuccess: true,
+      lastSyncMessage:
+        (totalApplied > 0
+          ? `Успішно синхронізовано (застосовано змін: ${totalApplied})`
+          : 'Дані актуальні та синхронізовані') + mailingLaunchNote,
+      isSyncing: false,
+      lastAppliedCount: totalApplied,
+      lastSyncTrigger: trigger,
+    },
+  };
+
+  return {
+    ok: true,
+    message: updatedData.syncState.lastSyncMessage,
+    applied: totalApplied,
+    updatedData,
+  };
+}
+
+export async function pollMailingProgress(
+  creds: WpCredentials,
+  localCampaigns: MailingCampaignItem[],
+): Promise<MailingCampaignItem[] | null> {
+  const res = await wpRequest<{ campaigns?: Array<Record<string, unknown>> }>(
+    creds,
+    '/wp-json/uapm/v1/mailings/progress',
+    'GET',
+  );
+  if (!res.ok || !res.data || !Array.isArray(res.data.campaigns)) {
+    return null;
+  }
+  return mergeCampaigns(res.data.campaigns, localCampaigns);
+}

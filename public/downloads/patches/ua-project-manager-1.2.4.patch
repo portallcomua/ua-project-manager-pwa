@@ -1,0 +1,851 @@
+diff --git a/.github/workflows/auto-release.yml b/.github/workflows/auto-release.yml
+index e93987e..87c8e62 100644
+--- a/.github/workflows/auto-release.yml
++++ b/.github/workflows/auto-release.yml
+@@ -79,9 +79,9 @@ jobs:
+           body: |
+             UA Project Manager ${{ steps.meta.outputs.version }}
+ 
+-            - Fixed Web Finder and contact-module menu callbacks so WordPress registers valid admin page routes.
+-            - Normalized every UA Project Manager submenu link to the canonical admin.php?page=slug URL and preserved query arguments.
+-            - Refreshed Web Finder asset versions so browsers load the corrected navigation script.
++            - Fixed Web Finder site search and contact-crawler fatal namespace callback and WP_Http errors.
++            - Bound Web Finder, SMTP and project mailings cleanly to support@uaserver.pp.ua.
++            - Added hourly, daily, search and crawl limit controls with live counters.
+             - Preserved existing plugin data, database tables, settings, projects, payments, Finder lists and contacts.
+           files: |
+             ua-project-manager-${{ steps.meta.outputs.version }}.zip
+diff --git a/includes/class-uapm-mailings.php b/includes/class-uapm-mailings.php
+index 77c64cc..bf4d7d3 100644
+--- a/includes/class-uapm-mailings.php
++++ b/includes/class-uapm-mailings.php
+@@ -144,9 +144,17 @@ class UAPM_Mailings {
+         if (0 === strpos($source, 'cmsfc_list:')) {
+             $list_id = absint(substr($source, 11));
+             $contacts = $wpdb->prefix . 'cmsfc_contacts';
++            $blacklist = $wpdb->prefix . 'cmsfc_blacklist';
+             if (!$list_id || $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($contacts))) !== $contacts) return array();
++            $has_bl = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($blacklist))) === $blacklist;
++            if ($has_bl) {
++                return $wpdb->get_results($wpdb->prepare(
++                    "SELECT DISTINCT c.email, '' AS name FROM {$contacts} c LEFT JOIN {$blacklist} b ON b.email = c.email WHERE c.list_id=%d AND c.email <> '' AND b.id IS NULL ORDER BY c.email ASC",
++                    $list_id
++                ));
++            }
+             return $wpdb->get_results($wpdb->prepare(
+-                "SELECT DISTINCT email, COALESCE(name, '') AS name FROM {$contacts} WHERE list_id=%d AND email <> '' ORDER BY email ASC",
++                "SELECT DISTINCT email, '' AS name FROM {$contacts} WHERE list_id=%d AND email <> '' ORDER BY email ASC",
+                 $list_id
+             ));
+         }
+@@ -223,6 +231,13 @@ class UAPM_Mailings {
+         $recipients = self::get_recipients(absint($mailing->project_id), isset($mailing->target_filter) ? $mailing->target_filter : 'customers');
+         $sent = 0;
+         $failed = 0;
++        $headers = function_exists('UAPM\\WebFinder\\cmsf_mail_headers')
++            ? UAPM\WebFinder\cmsf_mail_headers(true)
++            : array(
++                'Content-Type: text/html; charset=UTF-8',
++                'From: ' . str_replace(array('<', '>', "\r", "\n"), '', get_bloginfo('name') ?: 'UA Server') . ' <support@uaserver.pp.ua>',
++                'Reply-To: support@uaserver.pp.ua',
++            );
+ 
+         foreach ($recipients as $recipient) {
+             $email = sanitize_email($recipient->email);
+@@ -231,6 +246,16 @@ class UAPM_Mailings {
+                 $failed++;
+                 continue;
+             }
++            if (function_exists('UAPM\\WebFinder\\cmsf_contact_is_blocked') && UAPM\WebFinder\cmsf_contact_is_blocked($email)) {
++                $failed++;
++                continue;
++            }
++            if (function_exists('UAPM\\WebFinder\\cmsf_rate_limit_check')) {
++                $limit_check = UAPM\WebFinder\cmsf_rate_limit_check();
++                if (is_wp_error($limit_check)) {
++                    break;
++                }
++            }
+ 
+             $name = sanitize_text_field($recipient->name ?? '');
+             $message = str_replace(
+@@ -243,9 +268,12 @@ class UAPM_Mailings {
+                 $email,
+                 $mailing->subject,
+                 wpautop($message),
+-                array('Content-Type: text/html; charset=UTF-8')
++                $headers
+             )) {
+                 $sent++;
++                if (function_exists('UAPM\\WebFinder\\cmsf_rate_limit_record')) {
++                    UAPM\WebFinder\cmsf_rate_limit_record(1);
++                }
+             } else {
+                 $failed++;
+             }
+diff --git a/includes/class-uapm-updater.php b/includes/class-uapm-updater.php
+index 6d50f9a..76ceaae 100644
+--- a/includes/class-uapm-updater.php
++++ b/includes/class-uapm-updater.php
+@@ -14,7 +14,7 @@ class UAPM_Updater {
+     private static $cache = array();
+     private const REPOSITORY = 'portallcomua/ua-project-manager';
+     private const CACHE_TTL = 900;
+-    private const CACHE_KEY = 'uapm_github_release_120';
++    private const CACHE_KEY = 'uapm_github_release_124';
+ 
+     public static function init() {
+         // Native WordPress Update URI API for github.com.
+diff --git a/includes/embedded/web-finder/admin.php b/includes/embedded/web-finder/admin.php
+index 8da8b86..377dd34 100644
+--- a/includes/embedded/web-finder/admin.php
++++ b/includes/embedded/web-finder/admin.php
+@@ -72,6 +72,8 @@ function cmsf_project_picker() {
+ function cmsf_page_search() {
+     if (!cmsf_can_manage()) return;
+     $platforms = array_combine(cmsf_platforms(), cmsf_platforms());
++    $s = cmsf_settings();
++    $def_limit = max(50, (int)($s['search_max_domains'] ?? 500));
+     ?>
+     <div class="wrap cmsf" data-page="search">
+         <?php if (class_exists('\\UAPM_Admin')) { \UAPM_Admin::render_breadcrumb('Збір і розсилка', 'Пошук сайтів'); } ?>
+@@ -101,7 +103,7 @@ function cmsf_page_search() {
+                         <select name="site_type"><option value="any">Будь-який</option><option value="shop">Лише інтернет-магазини</option><option value="catalog">Лише каталоги / оголошення</option></select>
+                     </label>
+                     <label><span>Ліміт доменів для перевірки</span>
+-                        <select name="limit"><option>100</option><option selected>500</option><option>1000</option><option>5000</option><option>20000</option></select>
++                        <select name="limit"><?php $opts = array_unique([100, 500, 1000, 5000, 20000, $def_limit]); sort($opts); foreach ($opts as $opt) { printf('<option value="%d"%s>%d</option>', $opt, selected($def_limit, $opt, false), $opt); } ?></select>
+                     </label>
+                     <label><span>Категорії (через кому)</span><input type="text" name="categories" placeholder="одяг, меблі, автозапчастини"></label>
+                     <label><span>Теги / ключові слова</span><input type="text" name="tags" placeholder="опт, виробник"></label>
+@@ -242,6 +244,7 @@ function cmsf_page_templates() {
+ function cmsf_page_settings() {
+     if (!cmsf_can_manage()) return;
+     $s = cmsf_settings();
++    $usage = function_exists(__NAMESPACE__ . '\\cmsf_rate_limit_stats') ? cmsf_rate_limit_stats() : ['hour_count' => 0, 'hour_limit' => 50, 'day_count' => 0, 'day_limit' => 200];
+     ?>
+     <div class="wrap cmsf" data-page="settings">
+         <?php if (class_exists('\\UAPM_Admin')) { \UAPM_Admin::render_breadcrumb('Збір і розсилка', 'Налаштування пошуку'); } ?>
+@@ -251,11 +254,19 @@ function cmsf_page_settings() {
+                 <h2>Відправка листів</h2>
+                 <div class="cmsf-grid">
+                     <label><span>Ім'я відправника</span><input type="text" name="from_name" value="<?php echo esc_attr($s['from_name']); ?>"></label>
+-                    <label><span>Email відправника</span><input type="email" name="from_email" value="<?php echo esc_attr($s['from_email']); ?>"></label>
++                    <label><span>Email відправника (за замовчуванням support@uaserver.pp.ua)</span><input type="email" name="from_email" value="<?php echo esc_attr($s['from_email'] ?: 'support@uaserver.pp.ua'); ?>"></label>
+                     <label><span>Reply-To (необов'язково)</span><input type="email" name="reply_to" value="<?php echo esc_attr($s['reply_to']); ?>"></label>
+                     <label><span>Пауза між листами, сек.</span><input type="number" min="0" max="120" name="delay" value="<?php echo (int)$s['delay']; ?>"></label>
+                     <label class="cmsf-wide"><span>Підпис / футер (додається до кожного листа)</span><textarea name="footer" rows="3"><?php echo esc_textarea($s['footer']); ?></textarea></label>
+                 </div>
++                <h2>Ліміти пошуку, збору та розсилки</h2>
++                <p class="description" id="cmsf-limit-usage">За цю годину надіслано: <b><?php echo (int)$usage['hour_count']; ?></b> / <?php echo (int)$usage['hour_limit'] ?: '∞'; ?> · Сьогодні: <b><?php echo (int)$usage['day_count']; ?></b> / <?php echo (int)$usage['day_limit'] ?: '∞'; ?>. <button type="button" class="button button-small" id="cmsf-reset-limits">Скинути лічильники</button> <span id="cmsf-limits-msg" class="cmsf-msg"></span></p>
++                <div class="cmsf-grid">
++                    <label><span>Ліміт листів на годину (0 = без ліміту)</span><input type="number" min="0" max="10000" name="hourly_email_limit" value="<?php echo (int)$s['hourly_email_limit']; ?>"></label>
++                    <label><span>Ліміт листів на добу (0 = без ліміту)</span><input type="number" min="0" max="50000" name="daily_email_limit" value="<?php echo (int)$s['daily_email_limit']; ?>"></label>
++                    <label><span>Типовий ліміт доменів у пошуку</span><input type="number" min="50" max="50000" name="search_max_domains" value="<?php echo (int)$s['search_max_domains']; ?>"></label>
++                    <label><span>Типовий ліміт сторінок при зборі email</span><input type="number" min="1" max="5000" name="crawl_max_pages_limit" value="<?php echo (int)$s['crawl_max_pages_limit']; ?>"></label>
++                </div>
+                 <h2>Перевірка сайтів</h2>
+                 <div class="cmsf-grid">
+                     <label><span>Паралельних перевірок (1–8)</span><input type="number" min="1" max="8" name="concurrency" value="<?php echo (int)$s['concurrency']; ?>"></label>
+diff --git a/includes/embedded/web-finder/ajax.php b/includes/embedded/web-finder/ajax.php
+index eae9a97..1f94fe1 100644
+--- a/includes/embedded/web-finder/ajax.php
++++ b/includes/embedded/web-finder/ajax.php
+@@ -10,7 +10,19 @@ function cmsf_ajax($action, $fn) {
+         if (function_exists(__NAMESPACE__ . '\\cmsf_trial_blocks_action') && cmsf_trial_blocks_action($action)) {
+             wp_send_json_error('Пробний період завершився. Активуйте UA Web Finder Pro у розділі «Pro / Активація».');
+         }
+-        $fn();
++        $prev_handler = set_error_handler(function ($severity) {
++            if (in_array($severity, [E_NOTICE, E_USER_NOTICE, E_WARNING, E_USER_WARNING, E_DEPRECATED, E_USER_DEPRECATED], true)) {
++                return true;
++            }
++            return false;
++        });
++        try {
++            $fn();
++        } catch (\Throwable $e) {
++            if ($prev_handler !== null) restore_error_handler();
++            wp_send_json_error('Помилка PHP: ' . $e->getMessage());
++        }
++        if ($prev_handler !== null) restore_error_handler();
+     });
+ }
+ 
+@@ -266,7 +278,7 @@ cmsf_ajax('plan', function () {
+     wp_send_json_success([
+         'queries' => $engines ? cmsf_make_queries($p) : [],
+         'engines' => $engines,
+-        'pages' => array_map('cmsf_engine_pages', array_combine($engines, $engines) ?: []),
++        'pages' => array_map(__NAMESPACE__ . '\\cmsf_engine_pages', array_combine($engines, $engines) ?: []),
+         'ua' => $regions === ['ua'],
+         'zone' => in_array('zone', $src, true) ? cmsf_regions_to_zones($regions) : [],
+         'limit' => (int)($p['limit'] ?? 500),
+@@ -348,7 +360,7 @@ cmsf_ajax('inspect', function () {
+     try {
+         $rec = cmsf_inspect($site['domain'], $l ? $l['params'] : []);
+         unset($rec['domain']);
+-        $rec = array_map('cmsf_clean_value', $rec);
++        $rec = array_map(__NAMESPACE__ . '\\cmsf_clean_value', $rec);
+         $ok = $wpdb->update(cmsf_t('sites'), $rec, ['id' => $id]);
+         if ($ok === false) {
+             $err = $wpdb->last_error ?: 'не вдалося зберегти результат';
+@@ -448,11 +460,23 @@ cmsf_ajax('test_mail', function () {
+ 
+ // ============ НАЛАШТУВАННЯ ============
+ cmsf_ajax('save_settings', function () {
++    $from_email = sanitize_email(cmsf_post('from_email'));
++    if (!is_email($from_email)) {
++        $from_email = 'support@uaserver.pp.ua';
++    }
++    $reply_to = sanitize_email(cmsf_post('reply_to'));
++    if (!is_email($reply_to)) {
++        $reply_to = $from_email;
++    }
+     $s = [
+-        'from_name' => sanitize_text_field(cmsf_post('from_name')),
+-        'from_email' => sanitize_email(cmsf_post('from_email')),
+-        'reply_to' => sanitize_email(cmsf_post('reply_to')),
++        'from_name' => sanitize_text_field(cmsf_post('from_name')) ?: (get_bloginfo('name') ?: 'UA Server'),
++        'from_email' => $from_email,
++        'reply_to' => $reply_to,
+         'delay' => max(0, min(120, (int)cmsf_post('delay', 3))),
++        'hourly_email_limit' => max(0, min(10000, (int)cmsf_post('hourly_email_limit', 50))),
++        'daily_email_limit' => max(0, min(50000, (int)cmsf_post('daily_email_limit', 200))),
++        'search_max_domains' => max(50, min(50000, (int)cmsf_post('search_max_domains', 500))),
++        'crawl_max_pages_limit' => max(1, min(5000, (int)cmsf_post('crawl_max_pages_limit', 100))),
+         'footer' => sanitize_textarea_field(cmsf_post('footer')),
+         'delimiter' => cmsf_post('delimiter') === ',' ? ',' : ';',
+         'concurrency' => max(1, min(8, (int)cmsf_post('concurrency', 3))),
+@@ -464,6 +488,13 @@ cmsf_ajax('save_settings', function () {
+     wp_send_json_success('Збережено');
+ });
+ 
++cmsf_ajax('reset_mail_limits', function () {
++    if (function_exists(__NAMESPACE__ . '\\cmsf_rate_limit_reset')) {
++        cmsf_rate_limit_reset();
++    }
++    wp_send_json_success('Лічильники відправки скинуто (0 за годину / 0 за добу).');
++});
++
+ cmsf_ajax('refresh_latest', function () {
+     delete_transient('cmsf_latest_cache_v2');
+     $c = cmsf_fetch_latest();
+@@ -505,7 +536,7 @@ add_action('admin_post_uapm_cmsf_export', function () {
+     fwrite($out, "\xEF\xBB\xBF");
+     fputcsv($out, ['Сайт', 'CMS', 'Версія', 'Остання версія', 'Застаріла', 'Статус', 'Країна', 'Мова', 'Тип', 'Email', 'Усі email', 'Телефон', 'Нотатка', 'Надіслано', 'Результат відправки', 'Помилка', 'Кількість листів'], $d);
+     foreach ($rows as $r) {
+-        fputcsv($out, array_map('cmsf_csv_safe', [
++        fputcsv($out, array_map(__NAMESPACE__ . '\\cmsf_csv_safe', [
+             $r['url'], $r['cms'], $r['version'], $r['latest'], $r['outdated'] ? 'так' : '', $r['http_status'], $r['country'], $r['language'], $r['site_type'],
+             $r['email'], $r['emails'], $r['phone'], $r['note'],
+             $r['sent_at'] ? mysql2date('d.m.Y H:i', $r['sent_at']) : '',
+diff --git a/includes/embedded/web-finder/assets/admin.js b/includes/embedded/web-finder/assets/admin.js
+index fcdfc12..33054e3 100644
+--- a/includes/embedded/web-finder/assets/admin.js
++++ b/includes/embedded/web-finder/assets/admin.js
+@@ -49,11 +49,14 @@
+       else if (v !== undefined && v !== null) fd.append(k, v);
+     });
+     return fetch(C.ajax, { method: 'POST', body: fd, credentials: 'same-origin' })
+-      .then(r => r.text())
+-      .then(t => {
++      .then(async r => {
++        const t = await r.text();
+         let j;
+-        try { j = JSON.parse(t); } catch (e) { throw new Error('Сервер повернув не JSON (можливо, помилка PHP або тайм-аут)'); }
+-        if (!j.success) throw new Error(typeof j.data === 'string' ? j.data : 'Помилка');
++        try { j = JSON.parse(t); } catch (e) {
++          const clean = t.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400);
++          throw new Error('Сервер повернув не JSON (HTTP ' + r.status + (clean ? ': ' + clean : '') + ')');
++        }
++        if (!r.ok || !j || !j.success) throw new Error(j && typeof j.data === 'string' ? j.data : ('HTTP ' + r.status));
+         return j.data;
+       });
+   }
+@@ -643,6 +646,10 @@
+     $('#cmsf-settings-save').onclick = () => api('save_settings', data()).then(m => say($('#cmsf-settings-msg'), m)).catch(e => say($('#cmsf-settings-msg'), e.message, true));
+     $('#cmsf-refresh-latest').onclick = () => { const m = $('#cmsf-latest-msg'); say(m, 'Запит…'); api('refresh_latest').then(c => say(m, 'Joomla: ' + (c.Joomla || 'не визначено') + ' · WordPress: ' + (c.WordPress || 'не визначено') + ' · Drupal: ' + (c.Drupal || 'не визначено'))).catch(e => say(m, e.message, true)); };
+     $('#cmsf-test-send').onclick = () => { const m = $('#cmsf-test-msg'); say(m, 'Відправка…'); api('test_mail', { to: $('#cmsf-test-to').value }).then(t => say(m, t)).catch(e => say(m, e.message, true)); };
++    const resetBtn = $('#cmsf-reset-limits');
++    if (resetBtn) {
++      resetBtn.onclick = () => { const m = $('#cmsf-limits-msg'); say(m, 'Скидання…'); api('reset_mail_limits').then(t => { say(m, t); const u = $('#cmsf-limit-usage'); if (u) u.innerHTML = u.innerHTML.replace(/(За цю годину надіслано:\s*<b>)\d+(<\/b>)/, '$10$2').replace(/(Сьогодні:\s*<b>)\d+(<\/b>)/, '$10$2'); }).catch(e => say(m, e.message, true)); };
++    }
+   }
+ 
+   document.addEventListener('DOMContentLoaded', () => {
+diff --git a/includes/embedded/web-finder/bootstrap.php b/includes/embedded/web-finder/bootstrap.php
+index 6b9067d..81f66f1 100644
+--- a/includes/embedded/web-finder/bootstrap.php
++++ b/includes/embedded/web-finder/bootstrap.php
+@@ -6,11 +6,11 @@ if (!defined('ABSPATH')) {
+ }
+ 
+ // Keep the legacy public constants available to older add-ons.
+-if (!defined('CMSF_VERSION')) define('CMSF_VERSION', '2.6.2');
++if (!defined('CMSF_VERSION')) define('CMSF_VERSION', '2.6.3');
+ if (!defined('CMSF_DIR')) define('CMSF_DIR', __DIR__ . '/');
+ if (!defined('CMSF_URL')) define('CMSF_URL', \UAPM_URL . 'includes/embedded/web-finder/');
+ 
+-define(__NAMESPACE__ . '\\CMSF_VERSION', '2.6.2');
++define(__NAMESPACE__ . '\\CMSF_VERSION', '2.6.3');
+ define(__NAMESPACE__ . '\\CMSF_DIR', __DIR__ . '/');
+ define(__NAMESPACE__ . '\\CMSF_URL', \UAPM_URL . 'includes/embedded/web-finder/');
+ 
+@@ -41,6 +41,18 @@ foreach ($files as $file) {
+     require_once __DIR__ . '/' . $file;
+ }
+ 
++function cmsf_tables_exist() {
++    global $wpdb;
++    foreach (array('lists', 'sites', 'templates', 'log') as $name) {
++        $table = $wpdb->prefix . 'cmsf_' . $name;
++        $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
++        if ($found !== $table) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ function cmsf_contacts_tables_exist() {
+     global $wpdb;
+ 
+@@ -56,15 +68,21 @@ function cmsf_contacts_tables_exist() {
+ }
+ 
+ function cmsf_contacts_maybe_install() {
++    global $wpdb;
+     if (!function_exists(__NAMESPACE__ . '\\cmsf_contacts_install')) {
+         return;
+     }
+ 
+     $installed_version = get_option('cmsf_contacts_db_version', '');
+-    if ($installed_version !== '1.2' || !cmsf_contacts_tables_exist()) {
++    if ($installed_version !== '1.3' || !cmsf_contacts_tables_exist()) {
+         cmsf_contacts_install();
++        $lists_table = $wpdb->prefix . 'cmsfc_lists';
++        $cols = $wpdb->get_col("SHOW COLUMNS FROM {$lists_table}", 0);
++        if (is_array($cols) && !in_array('project_ids', $cols, true)) {
++            $wpdb->query("ALTER TABLE {$lists_table} ADD COLUMN project_ids longtext NULL AFTER max_depth");
++        }
+         if (cmsf_contacts_tables_exist()) {
+-            update_option('cmsf_contacts_db_version', '1.2', false);
++            update_option('cmsf_contacts_db_version', '1.3', false);
+         }
+     }
+ }
+@@ -73,7 +91,7 @@ add_action('plugins_loaded', function () {
+     cmsf_trial_started_at();
+ 
+     // dbDelta updates the existing cmsf_* tables in place; it does not replace their rows.
+-    if (get_option('cmsf_db_version') !== CMSF_VERSION) {
++    if (get_option('cmsf_db_version') !== CMSF_VERSION || !cmsf_tables_exist()) {
+         cmsf_install();
+     }
+ 
+diff --git a/includes/embedded/web-finder/contacts.php b/includes/embedded/web-finder/contacts.php
+index e75fe8b..207e28b 100644
+--- a/includes/embedded/web-finder/contacts.php
++++ b/includes/embedded/web-finder/contacts.php
+@@ -386,7 +386,8 @@ function cmsfc_extract_links($html, $page_url, $root_domain) {
+ 
+     $dom = new \DOMDocument();
+ 
+-    if (!$dom->loadHTML('<?xml encoding="UTF-8">' . $html)) {
++    $loaded = @$dom->loadHTML('<?xml encoding="UTF-8">' . $html);
++    if (!$loaded) {
+         libxml_clear_errors();
+         return $links;
+     }
+@@ -401,7 +402,11 @@ function cmsfc_extract_links($html, $page_url, $root_domain) {
+         }
+ 
+         // Перетворюємо відносне посилання на абсолютне.
+-        $absolute = WP_Http::make_absolute_url($href, $page_url);
++        if (class_exists('\WP_Http')) {
++            $absolute = \WP_Http::make_absolute_url($href, $page_url);
++        } else {
++            $absolute = preg_match('#^https?://#i', $href) ? $href : rtrim($page_url, '/') . '/' . ltrim($href, '/');
++        }
+ 
+         if (!$absolute || !cmsfc_same_domain($absolute, $root_domain)) {
+             continue;
+@@ -431,12 +436,16 @@ function cmsfc_extract_links($html, $page_url, $root_domain) {
+ function cmsfc_create_list($domain, $name, $max_pages, $max_depth, $project_ids = array()) {
+     global $wpdb;
+ 
+-    $domain = strtolower(trim($domain));
+-    $domain = preg_replace('#^https?://#i', '', $domain);
+-    $domain = preg_replace('#/.*$#', '', $domain);
+-    $domain = cmsfc_normalize_host($domain);
++    if (function_exists(__NAMESPACE__ . '\\cmsf_norm_domain')) {
++        $domain = cmsf_norm_domain($domain);
++    } else {
++        $domain = strtolower(trim($domain));
++        $domain = preg_replace('#^https?://#i', '', $domain);
++        $domain = preg_replace('#/.*$#', '', $domain);
++        $domain = cmsfc_normalize_host($domain);
++    }
+ 
+-    if (!$domain || !preg_match('/^[a-z0-9.-]+\.[a-z]{2,}$/i', $domain)) {
++    if (!$domain || strpos($domain, '.') === false || !preg_match('/^[a-z0-9.-]+\.[a-z0-9-]{2,}$/i', $domain)) {
+         return new \WP_Error('bad_domain', 'Вкажіть коректний домен.');
+     }
+ 
+@@ -474,7 +483,8 @@ function cmsfc_create_list($domain, $name, $max_pages, $max_depth, $project_ids
+     );
+ 
+     if (!$wpdb->insert_id) {
+-        return new \WP_Error('db_error', 'Не вдалося створити список.');
++        $db_err = $wpdb->last_error ? ' (' . $wpdb->last_error . ')' : '';
++        return new \WP_Error('db_error', 'Не вдалося створити список.' . $db_err);
+     }
+ 
+     return (int)$wpdb->insert_id;
+@@ -516,9 +526,11 @@ function cmsfc_scan_step($list_id) {
+     if (!is_array($visited)) $visited = [];
+ 
+     $pages_processed = 0;
++    $attempts = 0;
++    $t0 = microtime(true);
+ 
+-    // За один AJAX-запит обробляємо максимум три сторінки.
+-    while ($queue && $pages_processed < 3) {
++    // За один AJAX-запит обробляємо максимум 3 сторінки / 3 спроби (до 16 сек), щоб уникати тайм-ауту.
++    while ($queue && $pages_processed < 3 && $attempts < 3 && (microtime(true) - $t0) < 16) {
+         if ((int)$list['pages_done'] >= (int)$list['max_pages']) {
+             $queue = [];
+             break;
+@@ -533,10 +545,20 @@ function cmsfc_scan_step($list_id) {
+         }
+ 
+         $visited[$url] = 1;
++        $attempts++;
+ 
+         $html = cmsfc_fetch_page($url, $list['domain']);
++        if ($html === '' && $depth === 0 && stripos($url, 'https://') === 0) {
++            $http_url = preg_replace('#^https://#i', 'http://', $url);
++            $visited[$http_url] = 1;
++            $html = cmsfc_fetch_page($http_url, $list['domain']);
++            if ($html !== '') {
++                $url = $http_url;
++            }
++        }
+ 
+         if ($html === '') {
++            $list['pages_done']++;
+             continue;
+         }
+ 
+@@ -625,6 +647,13 @@ function cmsfc_ajax_guard() {
+     if (!cmsf_can_manage()) {
+         wp_send_json_error('Недостатньо прав.');
+     }
++
++    set_error_handler(function ($severity) {
++        if (in_array($severity, [E_NOTICE, E_USER_NOTICE, E_WARNING, E_USER_WARNING, E_DEPRECATED, E_USER_DEPRECATED], true)) {
++            return true;
++        }
++        return false;
++    });
+     $action = sanitize_key(wp_unslash($_REQUEST['action'] ?? ''));
+     $action = preg_replace('/^uapm_/', '', $action);
+     if (function_exists(__NAMESPACE__ . '\\cmsf_trial_blocks_action') && cmsf_trial_blocks_action($action)) {
+@@ -638,32 +667,38 @@ function cmsfc_ajax_guard() {
+ 
+ add_action('wp_ajax_uapm_cmsfc_start', function () {
+     cmsfc_ajax_guard();
++    try {
++        $id = cmsfc_create_list(
++            sanitize_text_field(wp_unslash($_POST['domain'] ?? '')),
++            sanitize_text_field(wp_unslash($_POST['name'] ?? '')),
++            (int)($_POST['max_pages'] ?? 100),
++            (int)($_POST['max_depth'] ?? 3),
++            array_map('absint', (array) wp_unslash($_POST['project_ids'] ?? array()))
++        );
+ 
+-    $id = cmsfc_create_list(
+-        sanitize_text_field(wp_unslash($_POST['domain'] ?? '')),
+-        sanitize_text_field(wp_unslash($_POST['name'] ?? '')),
+-        (int)($_POST['max_pages'] ?? 100),
+-        (int)($_POST['max_depth'] ?? 3),
+-        array_map('absint', (array) wp_unslash($_POST['project_ids'] ?? array()))
+-    );
++        if (is_wp_error($id)) {
++            wp_send_json_error($id->get_error_message());
++        }
+ 
+-    if (is_wp_error($id)) {
+-        wp_send_json_error($id->get_error_message());
++        wp_send_json_success(['list_id' => $id]);
++    } catch (\Throwable $e) {
++        wp_send_json_error('Помилка запуску збору: ' . $e->getMessage());
+     }
+-
+-    wp_send_json_success(['list_id' => $id]);
+ });
+ 
+ add_action('wp_ajax_uapm_cmsfc_step', function () {
+     cmsfc_ajax_guard();
++    try {
++        $result = cmsfc_scan_step((int)($_POST['list_id'] ?? 0));
+ 
+-    $result = cmsfc_scan_step((int)($_POST['list_id'] ?? 0));
++        if (is_wp_error($result)) {
++            wp_send_json_error($result->get_error_message());
++        }
+ 
+-    if (is_wp_error($result)) {
+-        wp_send_json_error($result->get_error_message());
++        wp_send_json_success($result);
++    } catch (\Throwable $e) {
++        wp_send_json_error('Помилка кроку сканування: ' . $e->getMessage());
+     }
+-
+-    wp_send_json_success($result);
+ });
+ 
+ add_action('wp_ajax_uapm_cmsfc_control', function () {
+@@ -1129,15 +1164,36 @@ add_action('wp_ajax_uapm_cmsfc_campaign_step', function () {
+             $body .= "\n\nВідписатися від розсилки:\n" . $unsubscribe;
+         }
+ 
++        if (function_exists(__NAMESPACE__ . '\\cmsf_rate_limit_check')) {
++            $limit_check = cmsf_rate_limit_check();
++            if (is_wp_error($limit_check)) {
++                $wpdb->update(
++                    cmsfc_table('campaigns'),
++                    ['status' => 'paused', 'updated_at' => current_time('mysql')],
++                    ['id' => $campaign_id]
++                );
++                wp_send_json_error($limit_check->get_error_message());
++            }
++        }
+         $headers = cmsf_mail_headers(!empty($template['is_html']));
+-
+-        $ok = wp_mail($email, $subject, $body, $headers);
++        $GLOBALS['cmsfc_last_mail_error'] = '';
++        $err_cb = function ($wp_error) {
++            if (is_wp_error($wp_error)) {
++                $GLOBALS['cmsfc_last_mail_error'] = $wp_error->get_error_message();
++            }
++        };
++        add_action('wp_mail_failed', $err_cb);
++        $ok = (bool)wp_mail($email, $subject, $body, $headers);
++        remove_action('wp_mail_failed', $err_cb);
++        if ($ok && function_exists(__NAMESPACE__ . '\\cmsf_rate_limit_record')) {
++            cmsf_rate_limit_record(1);
++        }
+ 
+         $wpdb->update(
+             cmsfc_table('recipients'),
+             [
+                 'status' => $ok ? 'sent' : 'failed',
+-                'error' => $ok ? '' : 'Помилка wp_mail',
++                'error' => $ok ? '' : mb_substr($GLOBALS['cmsfc_last_mail_error'] ?: 'Помилка wp_mail', 0, 250),
+                 'sent_at' => current_time('mysql')
+             ],
+             ['id' => (int)$recipient['id']]
+@@ -1262,7 +1318,7 @@ function cmsfc_admin_page() {
+ 
+                 <label>
+                     Максимальна кількість сторінок
+-                    <input type="number" id="cmsfc-max-pages" min="1" max="5000" value="100">
++                    <input type="number" id="cmsfc-max-pages" min="1" max="5000" value="<?php echo (int)(cmsf_settings()['crawl_max_pages_limit'] ?? 100); ?>">
+                 </label>
+ 
+                 <label>
+diff --git a/includes/embedded/web-finder/db.php b/includes/embedded/web-finder/db.php
+index 5fe5bad..35042fd 100644
+--- a/includes/embedded/web-finder/db.php
++++ b/includes/embedded/web-finder/db.php
+@@ -157,10 +157,14 @@ function cmsf_migrate_old() {
+ 
+ function cmsf_defaults() {
+     return [
+-        'from_name' => get_bloginfo('name'),
+-        'from_email' => get_option('admin_email'),
+-        'reply_to' => '',
++        'from_name' => get_bloginfo('name') ?: 'UA Server',
++        'from_email' => 'support@uaserver.pp.ua',
++        'reply_to' => 'support@uaserver.pp.ua',
+         'delay' => 3,
++        'hourly_email_limit' => 50,
++        'daily_email_limit' => 200,
++        'search_max_domains' => 500,
++        'crawl_max_pages_limit' => 100,
+         'footer' => "--\nЯкщо ця пропозиція вам не цікава — просто дайте відповідь на цей лист, і ми більше не писатимемо.",
+         'delimiter' => ';',
+         'concurrency' => 3,
+@@ -171,7 +175,16 @@ function cmsf_defaults() {
+ }
+ 
+ function cmsf_settings() {
+-    return wp_parse_args(get_option('cmsf_settings', []), cmsf_defaults());
++    $saved = get_option('cmsf_settings', []);
++    if (!is_array($saved)) $saved = [];
++    $merged = wp_parse_args($saved, cmsf_defaults());
++    if (!is_email($merged['from_email'] ?? '')) {
++        $merged['from_email'] = 'support@uaserver.pp.ua';
++    }
++    if (($merged['reply_to'] ?? '') === '') {
++        $merged['reply_to'] = $merged['from_email'];
++    }
++    return $merged;
+ }
+ 
+ // ---------- Списки ----------
+diff --git a/includes/embedded/web-finder/detector.php b/includes/embedded/web-finder/detector.php
+index 0f8c41d..7061554 100644
+--- a/includes/embedded/web-finder/detector.php
++++ b/includes/embedded/web-finder/detector.php
+@@ -414,11 +414,11 @@ function cmsf_inspect($domain, $params) {
+     $type = cmsf_site_type($html, $rec['title'], $text, $cms);
+ 
+     if (!cmsf_match_region((array)($params['regions'] ?? []), $country)) $reasons[] = 'країна: ' . $country['label'];
+-    if (!cmsf_match_lang((array)($params['languages'] ?? []), $langs)) $reasons[] = 'мова: ' . ($langs ? implode('/', array_map('cmsf_lang_name', $langs)) : 'невідомо');
++    if (!cmsf_match_lang((array)($params['languages'] ?? []), $langs)) $reasons[] = 'мова: ' . ($langs ? implode('/', array_map(__NAMESPACE__ . '\\cmsf_lang_name', $langs)) : 'невідомо');
+     if (!cmsf_match_type($params['site_type'] ?? 'any', $type)) $reasons[] = 'тип: ' . $type;
+ 
+     $rec['country'] = $country['label'];
+-    $rec['language'] = $langs ? implode(', ', array_map('cmsf_lang_name', $langs)) : 'Невідомо';
++    $rec['language'] = $langs ? implode(', ', array_map(__NAMESPACE__ . '\\cmsf_lang_name', $langs)) : 'Невідомо';
+     $rec['site_type'] = $type;
+     $rec['relevance'] = cmsf_relevance((array)($params['terms'] ?? []), $rec['title'] . ' ' . $text);
+     if (!empty($params['require_terms']) && !empty($params['terms']) && $rec['relevance'] === 0) $reasons[] = 'немає збігу з категоріями/тегами';
+diff --git a/includes/embedded/web-finder/discover.php b/includes/embedded/web-finder/discover.php
+index b1765c4..59926e3 100644
+--- a/includes/embedded/web-finder/discover.php
++++ b/includes/embedded/web-finder/discover.php
+@@ -169,7 +169,7 @@ function cmsf_engine_search($engine, $q, $ua, $page) {
+     if (!$r['ok']) return ['error' => $r['error'] ?: 'Немає відповіді', 'blocked' => in_array($r['code'], [403, 429], true)];
+     if (preg_match('/unusual traffic|captcha|verify you are human|access denied|anomaly-modal|are you a robot/i', substr($r['body'], 0, 50000))) return ['error' => 'джерело показало перевірку або блокування', 'blocked' => true];
+     $domains = cmsf_extract_domains($r['body'], $engine);
+-    if ($ua) $domains = array_values(array_filter($domains, 'cmsf_is_ua_domain'));
++    if ($ua) $domains = array_values(array_filter($domains, __NAMESPACE__ . '\\cmsf_is_ua_domain'));
+     return ['domains' => $domains];
+ }
+ 
+@@ -209,7 +209,7 @@ function cmsf_zone_info($zone) {
+ 
+ // Крок завантаження списку: 8 МБ за запит (Range), щоб вкладатися в ліміти хостингу
+ function cmsf_zone_step($reset = false) {
+-    @set_time_limit(120);
++    @set_time_limit(90);
+     $dir = cmsf_zone_dir();
+     $tmp = $dir . 'majestic.part';
+     $chunkf = $dir . 'chunk.tmp';
+@@ -218,9 +218,9 @@ function cmsf_zone_step($reset = false) {
+         @unlink($tmp);
+         $st = ['pos' => 0, 'total' => 0];
+     }
+-    $size = 8 * 1024 * 1024;
++    $size = 3 * 1024 * 1024;
+     $r = wp_remote_get(CMSF_MAJESTIC_URL, [
+-        'timeout' => 100, 'stream' => true, 'filename' => $chunkf,
++        'timeout' => 25, 'stream' => true, 'filename' => $chunkf,
+         'headers' => ['Range' => 'bytes=' . $st['pos'] . '-' . ($st['pos'] + $size - 1)],
+     ]);
+     if (is_wp_error($r)) { @unlink($chunkf); return ['error' => 'Не вдалося завантажити список: ' . $r->get_error_message()]; }
+diff --git a/includes/embedded/web-finder/mailer.php b/includes/embedded/web-finder/mailer.php
+index 9c35593..050e07b 100644
+--- a/includes/embedded/web-finder/mailer.php
++++ b/includes/embedded/web-finder/mailer.php
+@@ -52,18 +52,19 @@ function cmsf_mail_headers($is_html) {
+     ];
+ 
+     $from = sanitize_email($settings['from_email']);
++    if (!is_email($from)) {
++        $from = 'support@uaserver.pp.ua';
++    }
+ 
+-    if ($from) {
+-        $from_name = str_replace(
+-            ['<', '>', "\r", "\n"],
+-            '',
+-            (string)$settings['from_name']
+-        );
++    $from_name = str_replace(
++        ['<', '>', "\r", "\n"],
++        '',
++        (string)($settings['from_name'] ?: (get_bloginfo('name') ?: 'UA Server'))
++    );
+ 
+-        $headers[] = 'From: ' . $from_name . ' <' . $from . '>';
+-    }
++    $headers[] = 'From: ' . $from_name . ' <' . $from . '>';
+ 
+-    $reply_to = sanitize_email($settings['reply_to']);
++    $reply_to = sanitize_email($settings['reply_to'] ?: $from);
+ 
+     if ($reply_to) {
+         $headers[] = 'Reply-To: ' . $reply_to;
+@@ -101,6 +102,49 @@ function cmsf_mail_body($body, $is_html) {
+  *
+  * Результат записується до старої історії розсилок.
+  */
++function cmsf_rate_limit_stats() {
++    $s = cmsf_settings();
++    $hour_key = wp_date('Y-m-d-H');
++    $day_key = wp_date('Y-m-d');
++    $usage = get_option('cmsf_mail_rate_usage', []);
++    if (!is_array($usage)) $usage = [];
++    $hour_count = ($usage['hour_key'] ?? '') === $hour_key ? (int)($usage['hour_count'] ?? 0) : 0;
++    $day_count = ($usage['day_key'] ?? '') === $day_key ? (int)($usage['day_count'] ?? 0) : 0;
++    return [
++        'hour_key' => $hour_key,
++        'hour_count' => $hour_count,
++        'hour_limit' => max(0, (int)($s['hourly_email_limit'] ?? 50)),
++        'day_key' => $day_key,
++        'day_count' => $day_count,
++        'day_limit' => max(0, (int)($s['daily_email_limit'] ?? 200)),
++    ];
++}
++
++function cmsf_rate_limit_check() {
++    $st = cmsf_rate_limit_stats();
++    if ($st['hour_limit'] > 0 && $st['hour_count'] >= $st['hour_limit']) {
++        return new \WP_Error('rate_limit_hour', sprintf('Досягнуто погодинний ліміт відправки (%d/%d). Спробуйте пізніше або змініть ліміт у Налаштуваннях Finder.', $st['hour_count'], $st['hour_limit']));
++    }
++    if ($st['day_limit'] > 0 && $st['day_count'] >= $st['day_limit']) {
++        return new \WP_Error('rate_limit_day', sprintf('Досягнуто денний ліміт відправки (%d/%d). Спробуйте завтра або змініть ліміт у Налаштуваннях Finder.', $st['day_count'], $st['day_limit']));
++    }
++    return true;
++}
++
++function cmsf_rate_limit_record($count = 1) {
++    $st = cmsf_rate_limit_stats();
++    update_option('cmsf_mail_rate_usage', [
++        'hour_key' => $st['hour_key'],
++        'hour_count' => $st['hour_count'] + max(1, (int)$count),
++        'day_key' => $st['day_key'],
++        'day_count' => $st['day_count'] + max(1, (int)$count),
++    ], false);
++}
++
++function cmsf_rate_limit_reset() {
++    delete_option('cmsf_mail_rate_usage');
++}
++
+ function cmsf_send_site($site_id, $template_id) {
+     global $wpdb, $cmsf_mail_error;
+ 
+@@ -177,6 +221,15 @@ function cmsf_send_site($site_id, $template_id) {
+ 
+     add_action('wp_mail_failed', $mail_error_callback);
+ 
++    $limit_check = cmsf_rate_limit_check();
++    if (is_wp_error($limit_check)) {
++        return [
++            'ok'      => false,
++            'skipped' => true,
++            'error'   => $limit_check->get_error_message(),
++        ];
++    }
++
+     // Відправляємо лист через стандартний механізм WordPress і чинний SMTP.
+     $ok = (bool)wp_mail(
+         $recipients,
+@@ -187,6 +240,10 @@ function cmsf_send_site($site_id, $template_id) {
+ 
+     remove_action('wp_mail_failed', $mail_error_callback);
+ 
++    if ($ok) {
++        cmsf_rate_limit_record(1);
++    }
++
+     // Формуємо результат відправлення.
+     $error = $ok
+         ? ''
+diff --git a/includes/embedded/web-finder/smtp.php b/includes/embedded/web-finder/smtp.php
+index 6d6aa9f..f5c8ca0 100644
+--- a/includes/embedded/web-finder/smtp.php
++++ b/includes/embedded/web-finder/smtp.php
+@@ -56,15 +56,41 @@ add_action('phpmailer_init', function ($phpmailer) {
+     $phpmailer->Timeout    = 25;
+     $phpmailer->SMTPDebug  = 0;
+ 
+-    // Відправляємо саме з поштової скриньки Hyperhost.
+-    $phpmailer->setFrom(
+-        sanitize_email($s['username']),
+-        get_bloginfo('name'),
+-        false
+-    );
+-
+-    $phpmailer->Sender = sanitize_email($s['username']);
+-}, 9999);
++    // Відправляємо саме з поштової скриньки support@uaserver.pp.ua / Hyperhost.
++    $wf = function_exists(__NAMESPACE__ . '\\cmsf_settings') ? cmsf_settings() : [];
++    $from_email = sanitize_email($s['username'] ?: ($wf['from_email'] ?? 'support@uaserver.pp.ua'));
++    if (!is_email($from_email)) {
++        $from_email = 'support@uaserver.pp.ua';
++    }
++    $from_name = str_replace(['<', '>', "\r", "\n"], '', (string)($wf['from_name'] ?? (get_bloginfo('name') ?: 'UA Server')));
++    $phpmailer->setFrom($from_email, $from_name, false);
++    $phpmailer->Sender = $from_email;
++    $reply_to = sanitize_email($wf['reply_to'] ?? $from_email);
++    if (is_email($reply_to) && method_exists($phpmailer, 'getReplyToAddresses') && empty($phpmailer->getReplyToAddresses())) {
++        $phpmailer->addReplyTo($reply_to, $from_name);
++    }
++}, 9999);
++
++add_filter('wp_mail_from', function ($from) {
++    $s = cmsf_smtp_settings();
++    if (!empty($s['enabled']) && is_email($s['username'] ?? '')) {
++        return sanitize_email($s['username']);
++    }
++    if (stripos((string)$from, 'wordpress@') === 0) {
++        return 'support@uaserver.pp.ua';
++    }
++    return $from;
++}, 20);
++
++add_filter('wp_mail_from_name', function ($name) {
++    if (function_exists(__NAMESPACE__ . '\\cmsf_settings')) {
++        $wf = cmsf_settings();
++        if (!empty($wf['from_name'])) {
++            return (string)$wf['from_name'];
++        }
++    }
++    return $name;
++}, 20);
+ 
+ /**
+  * Save SMTP settings.
+@@ -348,7 +374,12 @@ add_action('admin_footer', function () {
+                 body: body.toString()
+             });
+ 
+-            return await response.json();
++            const raw = await response.text();
++            try {
++                return JSON.parse(raw);
++            } catch (err) {
++                return { success: false, data: 'HTTP ' + response.status + ': ' + raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) };
++            }
+         }
+ 
+         document.getElementById('cmsf-smtp-save').addEventListener('click', async function () {
+diff --git a/ua-project-manager.php b/ua-project-manager.php
+index 2aa3ba8..149ab2a 100644
+--- a/ua-project-manager.php
++++ b/ua-project-manager.php
+@@ -4,7 +4,7 @@
+  * Plugin URI: https://uaserver.pp.ua/
+  * Update URI: https://github.com/portallcomua/ua-project-manager
+  * Description: Central management system for UA projects, plugins, releases, licenses, payments and integrations.
+- * Version: 1.2.3
++ * Version: 1.2.4
+  * Author: UA Tools
+  * Author URI: https://uaserver.pp.ua/
+  * Text Domain: ua-project-manager
+@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
+ }
+ 
+ if (!defined('UAPM_VERSION')) {
+-    define('UAPM_VERSION', '1.2.3');
++    define('UAPM_VERSION', '1.2.4');
+ }
+ 
+ if (!defined('UAPM_DB_VERSION')) {

@@ -1,0 +1,822 @@
+diff --git a/assets/js/uapm-admin.js b/assets/js/uapm-admin.js
+index e180da3..a1beb70 100644
+--- a/assets/js/uapm-admin.js
++++ b/assets/js/uapm-admin.js
+@@ -507,9 +507,11 @@
+                 if (button) { button.disabled = false; button.textContent = button.dataset.oldText || 'Зберегти зміни'; }
+                 if (sourceRow && isProject) {
+                     var editorRow = box.closest('.uapm-inline-editor-row');
+-                    refreshListRow(box, sourceRow, 'project', id).then(function(){
+-                        window.setTimeout(function(){ if (editorRow && editorRow.parentNode) editorRow.remove(); }, 900);
+-                    });
++                    refreshListRow(box, sourceRow, 'project', id)
++                        .catch(function(){})
++                        .then(function(){
++                            window.setTimeout(function(){ if (editorRow && editorRow.parentNode) editorRow.remove(); }, 900);
++                        });
+                 }
+             })
+             .catch(function(err){
+diff --git a/includes/class-uapm-admin.php b/includes/class-uapm-admin.php
+index 43af547..87fbb8a 100644
+--- a/includes/class-uapm-admin.php
++++ b/includes/class-uapm-admin.php
+@@ -17,7 +17,7 @@ final class UAPM_Admin {
+         add_action('admin_menu', array(__CLASS__, 'hide_legacy_module_menus'), 999);
+         add_action('admin_menu', array(__CLASS__, 'organize_module_menus'), 1000);
+         add_action('admin_head', array(__CLASS__, 'admin_menu_styles'), 999);
+-        add_action('admin_footer', array(__CLASS__, 'admin_menu_accordion_script'), 1);
++        add_action('admin_footer', array(__CLASS__, 'admin_menu_accordion_script'), 999);
+         add_action('admin_enqueue_scripts', array(__CLASS__, 'enqueue_styles'));
+         add_action('admin_post_uapm_save_project_paybox', array(__CLASS__, 'handle_save_project_paybox'));
+         add_action('admin_post_uapm_save_report_row', array(__CLASS__, 'handle_save_report_row'));
+@@ -68,14 +68,166 @@ final class UAPM_Admin {
+         }
+     }
+ 
+-    /** Акордеон-оформлення лівого меню адміністратора без втрати сумісності зі сторінками. */
++    /** Акордеон-оформлення та випадаюче вниз меню лише для UA Project Manager. */
+     public static function admin_menu_styles() {
+         if (!is_admin()) {
+             return;
+         }
+ 
+         echo '<style>
+-            #toplevel_page_uapm .wp-submenu { padding:6px 0 !important; }
++            /* Тільки UA Project Manager: при наведенні вниз показує блоки, по кліку розгортає пункти блоку. */
++            #adminmenu li#toplevel_page_uapm {
++                position:relative !important;
++                z-index:99990 !important;
++            }
++            #adminmenu li#toplevel_page_uapm.uapm-flyout-open,
++            #adminmenu li#toplevel_page_uapm:hover {
++                z-index:100100 !important;
++            }
++            #adminmenu li#toplevel_page_uapm > a.menu-top {
++                position:relative !important;
++            }
++            #adminmenu li#toplevel_page_uapm.uapm-flyout-open > a.menu-top {
++                background-color:#191e23;
++                color:#72aee6;
++            }
++            body:not(.folded) #adminmenu li#toplevel_page_uapm.wp-not-current-submenu:hover::after,
++            body:not(.folded) #adminmenu li#toplevel_page_uapm.uapm-flyout-open::after {
++                display:none !important;
++            }
++            /* Невидимий місток між кнопкою та списком (щоб не втрачати hover на 1px при будь-якому масштабі). */
++            #adminmenu li#toplevel_page_uapm.uapm-flyout-open > a.menu-top::after,
++            #adminmenu li#toplevel_page_uapm:not([data-uapm-js="1"]):hover > a.menu-top::after {
++                content:"" !important;
++                position:absolute !important;
++                left:0 !important;
++                right:0 !important;
++                bottom:-8px !important;
++                height:8px !important;
++                top:auto !important;
++                width:auto !important;
++                border:0 !important;
++                background:transparent !important;
++                z-index:2 !important;
++                display:block !important;
++            }
++            #adminmenu li#toplevel_page_uapm > ul.wp-submenu,
++            #adminmenu li#toplevel_page_uapm.wp-not-current-submenu > ul.wp-submenu,
++            #adminmenu li#toplevel_page_uapm.wp-has-current-submenu > ul.wp-submenu,
++            #adminmenu li#toplevel_page_uapm.wp-menu-open > ul.wp-submenu,
++            #adminmenu li#toplevel_page_uapm.opensub > ul.wp-submenu {
++                display:block !important;
++                position:absolute !important;
++                top:calc(100% - 1px) !important;
++                left:0 !important;
++                right:auto !important;
++                bottom:auto !important;
++                min-width:252px !important;
++                width:max-content !important;
++                max-width:min(340px, calc(100vw - 48px)) !important;
++                max-height:0 !important;
++                margin:0 !important;
++                padding:0 !important;
++                overflow:hidden !important;
++                opacity:0 !important;
++                visibility:hidden !important;
++                pointer-events:none !important;
++                transform:translateY(-4px) !important;
++                transform-origin:top left !important;
++                background-color:#2c3338 !important;
++                border:0 !important;
++                border-radius:0 6px 6px 6px !important;
++                box-shadow:0 10px 26px rgba(0, 0, 0, .34) !important;
++                transition:opacity .12s ease, transform .12s ease, visibility 0s linear .12s !important;
++                z-index:100100 !important;
++            }
++            #adminmenu li#toplevel_page_uapm.uapm-flyout-open > ul.wp-submenu,
++            #adminmenu li#toplevel_page_uapm:not([data-uapm-js="1"]):hover > ul.wp-submenu {
++                padding:6px 0 !important;
++                max-height:var(--uapm-flyout-max-h, calc(100vh - 110px)) !important;
++                overflow-y:auto !important;
++                overflow-x:hidden !important;
++                opacity:1 !important;
++                visibility:visible !important;
++                pointer-events:auto !important;
++                transform:translateY(0) !important;
++                border:1px solid rgba(255, 255, 255, .1) !important;
++                transition:opacity .12s ease, transform .12s ease, visibility 0s !important;
++            }
++            #adminmenu li#toplevel_page_uapm > ul.wp-submenu > li.wp-submenu-head {
++                display:none !important;
++            }
++            body.folded #adminmenu li#toplevel_page_uapm > ul.wp-submenu > li.wp-submenu-head {
++                display:block !important;
++            }
++            body.folded #adminmenu li#toplevel_page_uapm.uapm-flyout-open > a.menu-top::after,
++            body.folded #adminmenu li#toplevel_page_uapm:not([data-uapm-js="1"]):hover > a.menu-top::after {
++                top:0 !important;
++                bottom:0 !important;
++                left:auto !important;
++                right:-8px !important;
++                width:8px !important;
++                height:auto !important;
++            }
++            body.folded #adminmenu li#toplevel_page_uapm > ul.wp-submenu,
++            body.folded #adminmenu li#toplevel_page_uapm.wp-not-current-submenu > ul.wp-submenu,
++            body.folded #adminmenu li#toplevel_page_uapm.wp-has-current-submenu > ul.wp-submenu,
++            body.folded #adminmenu li#toplevel_page_uapm.wp-menu-open > ul.wp-submenu,
++            body.folded #adminmenu li#toplevel_page_uapm.opensub > ul.wp-submenu {
++                top:0 !important;
++                left:100% !important;
++                transform:translateX(-4px) !important;
++            }
++            body.folded #adminmenu li#toplevel_page_uapm.uapm-flyout-open > ul.wp-submenu,
++            body.folded #adminmenu li#toplevel_page_uapm:not([data-uapm-js="1"]):hover > ul.wp-submenu {
++                transform:translateX(0) !important;
++            }
++            @media screen and (max-width:960px) and (min-width:783px) {
++                body.auto-fold #adminmenu li#toplevel_page_uapm > ul.wp-submenu,
++                body.auto-fold #adminmenu li#toplevel_page_uapm.wp-not-current-submenu > ul.wp-submenu,
++                body.auto-fold #adminmenu li#toplevel_page_uapm.wp-has-current-submenu > ul.wp-submenu,
++                body.auto-fold #adminmenu li#toplevel_page_uapm.wp-menu-open > ul.wp-submenu,
++                body.auto-fold #adminmenu li#toplevel_page_uapm.opensub > ul.wp-submenu {
++                    top:0 !important;
++                    left:100% !important;
++                    transform:translateX(-4px) !important;
++                }
++                body.auto-fold #adminmenu li#toplevel_page_uapm.uapm-flyout-open > ul.wp-submenu,
++                body.auto-fold #adminmenu li#toplevel_page_uapm:not([data-uapm-js="1"]):hover > ul.wp-submenu {
++                    transform:translateX(0) !important;
++                }
++                body.auto-fold #adminmenu li#toplevel_page_uapm.uapm-flyout-open > a.menu-top::after {
++                    top:0 !important;
++                    bottom:0 !important;
++                    left:auto !important;
++                    right:-8px !important;
++                    width:8px !important;
++                    height:auto !important;
++                }
++            }
++            @media screen and (max-width:782px) {
++                #adminmenu li#toplevel_page_uapm.uapm-flyout-open > ul.wp-submenu,
++                #adminmenu li#toplevel_page_uapm.wp-menu-open > ul.wp-submenu {
++                    position:static !important;
++                    width:100% !important;
++                    min-width:0 !important;
++                    max-width:none !important;
++                    max-height:none !important;
++                    overflow:visible !important;
++                    opacity:1 !important;
++                    visibility:visible !important;
++                    pointer-events:auto !important;
++                    transform:none !important;
++                    box-shadow:none !important;
++                    border:0 !important;
++                    padding:6px 0 !important;
++                }
++            }
++            #adminmenu li#toplevel_page_uapm > ul.wp-submenu > li.wp-first-item > a {
++                border-bottom:1px solid rgba(255,255,255,.08) !important;
++                margin-bottom:4px !important;
++                padding-bottom:7px !important;
++            }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading { margin:4px 0 2px !important; }
+             #toplevel_page_uapm .wp-submenu > li > a[href*="page=uapm-hub-"],
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading > a {
+@@ -86,7 +238,7 @@ final class UAPM_Admin {
+                 padding:7px 10px 7px 11px !important;
+                 margin:0 6px !important;
+                 border-radius:4px !important;
+-                background:#2c3338 !important;
++                background:#323940 !important;
+                 color:#e6e8ea !important;
+                 font-weight:600 !important;
+                 font-size:12.5px !important;
+@@ -94,25 +246,26 @@ final class UAPM_Admin {
+                 cursor:pointer !important;
+                 pointer-events:auto !important;
+                 box-shadow:inset 3px 0 0 transparent;
+-                transition:background .14s ease,color .14s ease,box-shadow .14s ease;
++                transition:background .12s ease,color .12s ease,box-shadow .12s ease;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading > a:hover,
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading > a:focus {
+-                background:#384047 !important;
++                background:#3d464f !important;
+                 color:#fff !important;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading.uapm-acc-open > a {
+-                background:#323940 !important;
++                background:#2271b1 !important;
+                 color:#fff !important;
+-                box-shadow:inset 3px 0 0 #2271b1;
++                box-shadow:inset 3px 0 0 #72aee6;
+             }
+-            #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading.uapm-acc-has-current > a {
++            #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading.uapm-acc-has-current:not(.uapm-acc-open) > a {
+                 box-shadow:inset 3px 0 0 #72aee6;
+                 color:#fff !important;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading .uapm-acc-label {
+                 overflow:hidden;
+                 text-overflow:ellipsis;
++                white-space:nowrap;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading .uapm-acc-meta {
+                 display:inline-flex;
+@@ -126,11 +279,11 @@ final class UAPM_Admin {
+                 line-height:1;
+                 padding:2px 5px;
+                 border-radius:9px;
+-                background:rgba(255,255,255,.12);
+-                color:#c3c4c7;
++                background:rgba(255,255,255,.14);
++                color:#dcdcde;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading.uapm-acc-open .uapm-acc-count {
+-                background:rgba(114,174,230,.24);
++                background:rgba(255,255,255,.24);
+                 color:#fff;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading .uapm-acc-arrow {
+@@ -138,23 +291,23 @@ final class UAPM_Admin {
+                 height:0;
+                 border-top:4px solid transparent;
+                 border-bottom:4px solid transparent;
+-                border-left:5px solid #a7aaad;
+-                transition:transform .15s ease,border-left-color .15s ease;
++                border-left:5px solid #c3c4c7;
++                transition:transform .14s ease,border-left-color .14s ease;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading.uapm-acc-open .uapm-acc-arrow {
+                 transform:rotate(90deg);
+                 border-left-color:#fff;
+             }
+-            #toplevel_page_uapm .wp-submenu.uapm-acc-ready > li.uapm-menu-child:not(.uapm-acc-open) {
++            #toplevel_page_uapm .wp-submenu > li.uapm-menu-child {
+                 display:none !important;
+             }
+-            #toplevel_page_uapm .wp-submenu.uapm-acc-ready > li.uapm-menu-child.uapm-acc-open {
++            #toplevel_page_uapm .wp-submenu > li.uapm-menu-child.uapm-acc-open {
+                 display:list-item !important;
+             }
+             #toplevel_page_uapm .wp-submenu > li.uapm-menu-child > a {
+                 padding:5px 10px 5px 18px !important;
+                 margin-left:9px !important;
+-                border-left:1px solid rgba(255,255,255,.14);
++                border-left:1px solid rgba(255,255,255,.16);
+                 font-size:12.5px !important;
+                 line-height:1.35 !important;
+                 white-space:normal;
+@@ -164,31 +317,49 @@ final class UAPM_Admin {
+                 color:#fff !important;
+                 font-weight:600 !important;
+                 border-left:2px solid #72aee6 !important;
+-                background:rgba(255,255,255,.06);
++                background:rgba(255,255,255,.08);
++            }
++            body.admin-color-light #adminmenu li#toplevel_page_uapm > ul.wp-submenu {
++                background-color:#ffffff !important;
++                border-color:rgba(0,0,0,.14) !important;
++                box-shadow:0 8px 24px rgba(0,0,0,.16) !important;
++            }
++            body.admin-color-light #adminmenu li#toplevel_page_uapm > ul.wp-submenu > li.wp-first-item > a {
++                border-bottom-color:rgba(0,0,0,.08) !important;
+             }
+             body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading > a {
++                background:#f0f0f1 !important;
++                color:#1d2327 !important;
++            }
++            body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading > a:hover {
+                 background:#e2e4e7 !important;
+                 color:#1d2327 !important;
+             }
+             body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading.uapm-acc-open > a {
+-                background:#d0d5db !important;
+-                color:#1d2327 !important;
++                background:#2271b1 !important;
++                color:#fff !important;
+             }
+             body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading .uapm-acc-count {
+                 background:rgba(0,0,0,.08);
+                 color:#3c434a;
+             }
++            body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-heading.uapm-acc-open .uapm-acc-count {
++                background:rgba(255,255,255,.24);
++                color:#fff;
++            }
+             body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-child > a {
+-                border-left-color:rgba(0,0,0,.12);
++                border-left-color:rgba(0,0,0,.14);
++                color:#2c3338 !important;
+             }
+-            .folded #adminmenu #toplevel_page_uapm .wp-submenu,
+-            #adminmenu #toplevel_page_uapm:not(.wp-menu-open) .wp-submenu {
+-                min-width:228px !important;
++            body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-child.current > a,
++            body.admin-color-light #toplevel_page_uapm .wp-submenu > li.uapm-menu-child > a.current {
++                color:#1d2327 !important;
++                background:rgba(34,113,177,.08);
+             }
+         </style>';
+     }
+ 
+-    /** Ініціалізація акордеона і flyout лише для меню UA Project Manager. */
++    /** Ініціалізація випадаючого меню UA Project Manager (спочатку блоки, по кліку — пункти). */
+     public static function admin_menu_accordion_script() {
+         static $printed = false;
+         if ($printed || !is_admin()) {
+@@ -197,156 +368,295 @@ final class UAPM_Admin {
+         $printed = true;
+         ?>
+         <script>
+-        (function(){
+-            function initUapmAccordion() {
+-                var sub = document.querySelector('#toplevel_page_uapm > ul.wp-submenu');
+-                if (!sub || sub.getAttribute('data-uapm-acc-init') === '1') {
+-                    return;
++        (function () {
++            function getParentAndSub() {
++                var parent = document.getElementById('toplevel_page_uapm') || document.querySelector('#adminmenu li.toplevel_page_uapm');
++                if (!parent) return null;
++                var sub = null;
++                for (var i = 0; i < parent.children.length; i++) {
++                    var child = parent.children[i];
++                    if (child.tagName === 'UL' && child.classList.contains('wp-submenu')) {
++                        sub = child;
++                        break;
++                    }
+                 }
+-                sub.setAttribute('data-uapm-acc-init', '1');
++                return sub ? { parent: parent, sub: sub } : null;
++            }
+ 
+-                var storageKey = 'uapm_admin_open_group';
+-                var items = Array.prototype.slice.call(sub.children);
+-                var groups = {};
+-                var groupOrder = [];
+-                var currentHeading = null;
+-                var currentGroupKey = null;
+-                var activeGroupKey = null;
+-
+-                function getPageSlug(li) {
+-                    var a = li.querySelector('a');
+-                    if (!a) return '';
+-                    var href = a.getAttribute('href') || '';
+-                    var m = href.match(/[?&]page=([^&#]+)/);
+-                    return m ? decodeURIComponent(m[1]) : '';
++            function detachWpHover(parent, sub) {
++                if (window.jQuery) {
++                    var $p = window.jQuery(parent);
++                    $p.off('.hoverIntent mouseenter mouseleave');
++                    $p.removeData('hoverIntent');
++                    $p.children('a.wp-has-submenu').off('.wp-menu-open');
+                 }
++                parent.classList.remove('opensub');
++                if (sub) {
++                    sub.style.marginTop = '';
++                    sub.style.top = '';
++                    sub.style.left = '';
++                }
++            }
+ 
+-                items.forEach(function(li) {
+-                    if (li.classList.contains('wp-submenu-head')) {
+-                        return;
++            function initUapmMenu() {
++                var found = getParentAndSub();
++                if (!found) return;
++                var parent = found.parent;
++                var sub = found.sub;
++
++                detachWpHover(parent, sub);
++
++                if (sub.getAttribute('data-uapm-acc-init') === '1') {
++                    return;
++                }
++                sub.setAttribute('data-uapm-acc-init', '1');
++                parent.setAttribute('data-uapm-js', '1');
++
++                var groups = Object.create(null);
++                var order = [];
++                var currentKey = '';
++                var nodes = Array.prototype.slice.call(sub.children);
++                var closeTimer = null;
++                var isPointerInside = false;
++
++                function slugFromItem(li) {
++                    var link = li.querySelector('a');
++                    var href = link ? (link.getAttribute('href') || '') : '';
++                    var match = href.match(/[?&]page=([^&#]+)/);
++                    if (!match) return '';
++                    try {
++                        return decodeURIComponent(match[1].replace(/\+/g, ' '));
++                    } catch (err) {
++                        return match[1];
+                     }
+-                    var slug = getPageSlug(li);
+-                    if (slug.indexOf('uapm-hub-') === 0) {
+-                        currentGroupKey = slug;
+-                        currentHeading = li;
++                }
++
++                nodes.forEach(function (li) {
++                    if (li.classList.contains('wp-submenu-head')) return;
++                    var slug = slugFromItem(li);
++
++                    if (li.classList.contains('uapm-menu-heading') || slug.indexOf('uapm-hub-') === 0) {
++                        currentKey = slug || li.getAttribute('data-uapm-group') || ('group-' + order.length);
+                         li.classList.add('uapm-menu-heading');
+-                        li.setAttribute('data-uapm-group', slug);
+-                        groups[slug] = { heading: li, children: [], visibleCount: 0 };
+-                        groupOrder.push(slug);
+-
+-                        var a = li.querySelector('a');
+-                        if (a) {
+-                            a.setAttribute('role', 'button');
+-                            a.setAttribute('aria-expanded', 'false');
+-                            var labelText = a.textContent.trim();
+-                            a.textContent = '';
+-                            var lbl = document.createElement('span');
+-                            lbl.className = 'uapm-acc-label';
+-                            lbl.textContent = labelText;
++                        li.setAttribute('data-uapm-group', currentKey);
++                        groups[currentKey] = { heading: li, children: [] };
++                        order.push(currentKey);
++
++                        var link = li.querySelector('a');
++                        if (link) {
++                            var label = (link.textContent || '').trim();
++                            var origHref = link.getAttribute('href') || '';
++                            if (origHref && origHref.charAt(0) !== '#') {
++                                link.setAttribute('data-uapm-hub-url', origHref);
++                            }
++                            link.setAttribute('href', '#uapm-group-' + currentKey);
++                            link.setAttribute('role', 'button');
++                            link.setAttribute('aria-expanded', 'false');
++                            link.textContent = '';
++
++                            var labelNode = document.createElement('span');
++                            labelNode.className = 'uapm-acc-label';
++                            labelNode.textContent = label;
++
+                             var meta = document.createElement('span');
+                             meta.className = 'uapm-acc-meta';
+-                            var cnt = document.createElement('span');
+-                            cnt.className = 'uapm-acc-count';
+-                            cnt.textContent = '0';
+-                            var arr = document.createElement('span');
+-                            arr.className = 'uapm-acc-arrow';
+-                            arr.setAttribute('aria-hidden', 'true');
+-                            meta.appendChild(cnt);
+-                            meta.appendChild(arr);
+-                            a.appendChild(lbl);
+-                            a.appendChild(meta);
+-                        }
+-                        if (li.classList.contains('current') || (a && a.classList.contains('current'))) {
+-                            activeGroupKey = slug;
+-                        }
+-                        return;
+-                    }
+ 
+-                    if (!currentGroupKey || slug === 'uapm') {
++                            var count = document.createElement('span');
++                            count.className = 'uapm-acc-count';
++                            count.textContent = '0';
++
++                            var arrow = document.createElement('span');
++                            arrow.className = 'uapm-acc-arrow';
++                            arrow.setAttribute('aria-hidden', 'true');
++
++                            meta.appendChild(count);
++                            meta.appendChild(arrow);
++                            link.appendChild(labelNode);
++                            link.appendChild(meta);
++                        }
+                         return;
+                     }
+ 
++                    if (!currentKey || slug === 'uapm') return;
+                     li.classList.add('uapm-menu-child');
+-                    li.setAttribute('data-uapm-group', currentGroupKey);
+-                    var isCurrent = li.classList.contains('current') || !!li.querySelector('a.current');
+-                    groups[currentGroupKey].visibleCount++;
+-                    groups[currentGroupKey].children.push(li);
+-                    if (isCurrent) {
+-                        activeGroupKey = currentGroupKey;
+-                        if (currentHeading) {
+-                            currentHeading.classList.add('uapm-acc-has-current');
+-                        }
++                    li.setAttribute('data-uapm-group', currentKey);
++                    groups[currentKey].children.push(li);
++                    if (li.classList.contains('current') || li.querySelector('a.current')) {
++                        groups[currentKey].heading.classList.add('uapm-acc-has-current');
+                     }
+                 });
+ 
+-                groupOrder.forEach(function(key) {
+-                    var badge = groups[key].heading.querySelector('.uapm-acc-count');
+-                    if (badge) {
+-                        badge.textContent = String(groups[key].visibleCount);
++                function openGroup(target) {
++                    order.forEach(function (key) {
++                        var group = groups[key];
++                        var opened = key === target;
++                        group.heading.classList.toggle('uapm-acc-open', opened);
++                        var link = group.heading.querySelector('a');
++                        if (link) link.setAttribute('aria-expanded', opened ? 'true' : 'false');
++                        group.children.forEach(function (child) {
++                            child.classList.toggle('uapm-acc-open', opened);
++                        });
++                    });
++                }
++
++                function updateMaxHeight() {
++                    var rect = parent.getBoundingClientRect();
++                    var folded = document.body.classList.contains('folded') ||
++                        (document.body.classList.contains('auto-fold') && window.innerWidth <= 960 && window.innerWidth > 782);
++                    var anchorY = folded ? rect.top : rect.bottom;
++                    var avail = Math.max(220, Math.floor(window.innerHeight - anchorY - 14));
++                    sub.style.setProperty('--uapm-flyout-max-h', avail + 'px');
++                }
++
++                function cancelClose() {
++                    if (closeTimer) {
++                        window.clearTimeout(closeTimer);
++                        closeTimer = null;
+                     }
+-                });
++                }
++
++                function showPanel() {
++                    cancelClose();
++                    detachWpHover(parent, sub);
++                    updateMaxHeight();
++                    if (!parent.classList.contains('uapm-flyout-open')) {
++                        openGroup('');
++                    }
++                    parent.classList.add('uapm-flyout-open');
++                }
++
++                function closePanelNow() {
++                    cancelClose();
++                    isPointerInside = false;
++                    parent.classList.remove('uapm-flyout-open');
++                    openGroup('');
++                }
+ 
+-                function setOpenGroup(targetKey, persist) {
+-                    groupOrder.forEach(function(key) {
+-                        var isOpen = (key === targetKey);
+-                        var g = groups[key];
+-                        g.heading.classList.toggle('uapm-acc-open', isOpen);
+-                        var a = g.heading.querySelector('a');
+-                        if (a) {
+-                            a.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
++                function scheduleClose() {
++                    cancelClose();
++                    closeTimer = window.setTimeout(function () {
++                        closeTimer = null;
++                        if (isPointerInside || parent.matches(':hover') || sub.matches(':hover')) {
++                            return;
+                         }
+-                        g.children.forEach(function(child) {
+-                            child.classList.toggle('uapm-acc-open', isOpen);
+-                        });
++                        closePanelNow();
++                    }, 220);
++                }
++
++                parent.addEventListener('pointerenter', function () {
++                    isPointerInside = true;
++                    showPanel();
++                });
++                parent.addEventListener('pointerleave', function () {
++                    isPointerInside = false;
++                    scheduleClose();
++                });
++                sub.addEventListener('pointerenter', function () {
++                    isPointerInside = true;
++                    showPanel();
++                });
++                sub.addEventListener('pointerleave', function () {
++                    isPointerInside = false;
++                    scheduleClose();
++                });
++
++                if (!window.PointerEvent) {
++                    parent.addEventListener('mouseenter', function () {
++                        isPointerInside = true;
++                        showPanel();
++                    });
++                    parent.addEventListener('mouseleave', function () {
++                        isPointerInside = false;
++                        scheduleClose();
+                     });
+-                    if (persist) {
+-                        try {
+-                            window.localStorage.setItem(storageKey, targetKey || '');
+-                        } catch (err) {}
+-                    }
+                 }
+ 
+-                var initialKey = activeGroupKey;
+-                if (!initialKey) {
+-                    var saved = null;
+-                    try {
+-                        saved = window.localStorage.getItem(storageKey);
+-                    } catch (err) {}
+-                    if (saved === null) {
+-                        initialKey = groupOrder.length ? groupOrder[0] : '';
+-                    } else if (saved && groups[saved]) {
+-                        initialKey = saved;
+-                    } else {
+-                        initialKey = '';
++                // Touch devices: first tap opens downward blocks instead of immediate navigation.
++                var topLink = null;
++                for (var j = 0; j < parent.children.length; j++) {
++                    if (parent.children[j].tagName === 'A') {
++                        topLink = parent.children[j];
++                        break;
+                     }
+-                } else {
+-                    try {
+-                        window.localStorage.setItem(storageKey, initialKey);
+-                    } catch (err) {}
++                }
++                if (topLink) {
++                    topLink.addEventListener('click', function (event) {
++                        if (window.innerWidth <= 782 && !parent.classList.contains('uapm-flyout-open')) {
++                            event.preventDefault();
++                            event.stopPropagation();
++                            showPanel();
++                        }
++                    });
+                 }
+ 
+-                setOpenGroup(initialKey, false);
+-                sub.classList.add('uapm-acc-ready');
++                // Close instantly if cursor moves onto another top-level WordPress menu item.
++                var adminMenu = document.getElementById('adminmenu');
++                if (adminMenu) {
++                    adminMenu.addEventListener('pointerenter', function (event) {
++                        var targetLi = event.target && event.target.closest ? event.target.closest('li.menu-top') : null;
++                        if (targetLi && targetLi !== parent && !parent.contains(targetLi)) {
++                            closePanelNow();
++                        }
++                    }, true);
++                }
+ 
+-                groupOrder.forEach(function(key) {
+-                    var a = groups[key].heading.querySelector('a');
+-                    if (!a) return;
+-                    a.addEventListener('click', function(e) {
+-                        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) {
++                document.addEventListener('click', function (event) {
++                    if (!parent.contains(event.target)) {
++                        closePanelNow();
++                    }
++                });
++
++                document.addEventListener('keydown', function (event) {
++                    if (event.key === 'Escape' && parent.classList.contains('uapm-flyout-open')) {
++                        closePanelNow();
++                    }
++                });
++
++                order.forEach(function (key) {
++                    var group = groups[key];
++                    var count = group.heading.querySelector('.uapm-acc-count');
++                    if (count) count.textContent = String(group.children.length);
++
++                    var link = group.heading.querySelector('a');
++                    if (!link) return;
++
++                    function toggleGroup(event) {
++                        if (event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1) {
+                             return;
+                         }
+-                        e.preventDefault();
+-                        e.stopPropagation();
+-                        var currentlyOpen = groups[key].heading.classList.contains('uapm-acc-open');
+-                        setOpenGroup(currentlyOpen ? '' : key, true);
++                        event.preventDefault();
++                        event.stopPropagation();
++                        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
++                        cancelClose();
++                        isPointerInside = true;
++                        parent.classList.add('uapm-flyout-open');
++                        var isOpen = group.heading.classList.contains('uapm-acc-open');
++                        openGroup(isOpen ? '' : key);
++                    }
++
++                    link.addEventListener('click', toggleGroup, true);
++                    link.addEventListener('mousedown', function (event) {
++                        event.stopPropagation();
++                    }, true);
++                    link.addEventListener('keydown', function (event) {
++                        if (event.key === 'Enter' || event.key === ' ') {
++                            toggleGroup(event);
++                        }
+                     });
+                 });
++
++                openGroup('');
++                sub.classList.add('uapm-acc-ready');
+             }
+ 
+-            initUapmAccordion();
++            initUapmMenu();
+             if (document.readyState === 'loading') {
+-                document.addEventListener('DOMContentLoaded', initUapmAccordion);
++                document.addEventListener('DOMContentLoaded', initUapmMenu, { once: true });
++            }
++            if (window.jQuery) {
++                window.jQuery(function () { initUapmMenu(); });
+             }
++            window.addEventListener('load', initUapmMenu, { once: true });
+         })();
+         </script>
+         <?php
+@@ -361,13 +671,22 @@ final class UAPM_Admin {
+ 
+         // Match the parent-menu fallback for ordinary administrator accounts.
+         // Only normalize the plugin's project capability; keep stricter custom capabilities intact.
+-        if (!current_user_can('uapm_manage_projects') && current_user_can('manage_options')) {
+-            foreach ($submenu['uapm'] as &$menu_item) {
+-                if (isset($menu_item[1]) && $menu_item[1] === 'uapm_manage_projects') {
+-                    $menu_item[1] = 'manage_options';
++        if (current_user_can('manage_options')) {
++            $missing_project_cap = !current_user_can('uapm_manage_projects');
++            $missing_settings_cap = !current_user_can('uapm_manage_settings');
++            if ($missing_project_cap || $missing_settings_cap) {
++                foreach ($submenu['uapm'] as &$menu_item) {
++                    if (!isset($menu_item[1])) {
++                        continue;
++                    }
++                    if ($missing_project_cap && $menu_item[1] === 'uapm_manage_projects') {
++                        $menu_item[1] = 'manage_options';
++                    } elseif ($missing_settings_cap && $menu_item[1] === 'uapm_manage_settings') {
++                        $menu_item[1] = 'manage_options';
++                    }
+                 }
++                unset($menu_item);
+             }
+-            unset($menu_item);
+         }
+ 
+         $by_slug = array();
+diff --git a/readme.txt b/readme.txt
+index cb8ac39..646bb9b 100644
+--- a/readme.txt
++++ b/readme.txt
+@@ -1,5 +1,11 @@
+ === UA Project Manager ===
+ 
++= 1.2.73 =
++* Rebuild the UA Project Manager admin sidebar menu: hovering opens downward immediately with only collapsed block headings, and clicking any block heading expands its items inside the panel without delay or flicker.
++* Run menu initialization after WordPress common.js, detach hoverIntent cleanly, add a hover bridge and high z-index on the open panel, handle folded/tablet/mobile layouts, and normalize settings capability fallback.
++* Guarantee inline project editor collapse after saving even if row refresh hits a transient response issue.
++
++
+ = 1.2.71 =
+ * Register the built-in submenu pages with administrator capability fallbacks so groups are not discarded when custom project/settings capabilities are missing.
+ 
+diff --git a/ua-project-manager.php b/ua-project-manager.php
+index 5b57c1d..56e6e3e 100644
+--- a/ua-project-manager.php
++++ b/ua-project-manager.php
+@@ -4,7 +4,7 @@
+  * Plugin URI: https://uaserver.pp.ua/
+  * Update URI: https://github.com/portallcomua/ua-project-manager
+  * Description: Central management system for UA projects, plugins, releases, licenses, payments and integrations.
+- * Version: 1.2.72
++ * Version: 1.2.73
+  * License: GPL-2.0-or-later
+  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+  * Author: UAServer
+@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
+ }
+ 
+ if (!defined('UAPM_VERSION')) {
+-    define('UAPM_VERSION', '1.2.72'); // Restore stable WordPress admin submenu and accordion behavior.
++    define('UAPM_VERSION', '1.2.73');
+ }
+ 
+ if (!defined('UAPM_DB_VERSION')) {
