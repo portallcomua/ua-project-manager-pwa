@@ -544,7 +544,6 @@ export function SettingsAndGuideSection({
             >
               <option value="turbosms">TurboSMS (turbosms.ua — рекомендовано)</option>
               <option value="smsfly">SMS-Fly (sms-fly.ua)</option>
-              <option value="alphasms">AlphaSMS (alphasms.ua)</option>
             </select>
           </div>
 
@@ -565,7 +564,7 @@ export function SettingsAndGuideSection({
 
         <div className="space-y-3">
           <label className="block text-sm font-medium text-slate-700" htmlFor="sms-phone-input">
-            Номери телефонів отримувачів (можна 2–3 номери, Київстар / будь-який оператор)
+            Номери телефонів отримувачів (до 5 номерів, будь-який оператор)
           </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
@@ -594,7 +593,7 @@ export function SettingsAndGuideSection({
 
           {smsDraft.phones.length === 0 ? (
             <p className="text-xs text-slate-500">
-              Номери ще не додані. Додайте 1–3 номери, на які мають приходити SMS про оплати.
+              Номери ще не додані. Додайте до 5 номерів, на які мають приходити SMS про оплати.
             </p>
           ) : (
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50">
@@ -765,7 +764,7 @@ export function SettingsAndGuideSection({
 
         <div className="space-y-3">
           <h3 className="text-base font-bold text-slate-900">
-            5. SMS-сповіщення про нові оплати на 1–3+ номери (TurboSMS / SMS-Fly)
+            5. SMS-сповіщення про нові оплати на 1–5 номерів (TurboSMS / SMS-Fly)
           </h3>
           <p className="text-sm text-slate-600">
             Щоб отримувати SMS про нові оплати на Київстар навіть коли вдома немає світла й інтернету, додайте обробник у плагін і збережіть API-токен кабінету в опції <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">uapm_sms_api_token</code> (або константі <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">UAPM_SMS_API_TOKEN</code>).
