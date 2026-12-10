@@ -39,6 +39,7 @@ export type PaymentActivationState = 'pending' | 'active' | 'revoked';
 export interface PaymentItem {
   localId: string;
   id?: number;
+  source?: 'uapm_payment' | 'upb_license';
   project_id: number;
   project_name?: string;
   method: PaymentMethodKind;
