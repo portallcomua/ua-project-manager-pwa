@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type {
   AdItem,
   ContactListItem,
@@ -54,6 +55,25 @@ interface HttpResult<T> {
   errorText: string;
 }
 
+function parseJsonSafe<T>(rawText: string): T | null {
+  const cleaned = rawText.replace(/^\uFEFF/, '').trim();
+  if (!cleaned) return null;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
 // Universal timeout fetch that works on older Android WebViews without AbortSignal.timeout()
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -79,48 +99,57 @@ async function wpRequest<T>(
   const siteUrl = normalizeSiteUrl(creds.siteUrl);
   const authorization = encodeBasicAuth(creds.username, creds.appPassword);
 
-  let shouldFallbackDirect = false;
-  try {
-    const proxyRes = await fetchWithTimeout(
-      '/api/wp-proxy',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          siteUrl,
-          path: restPath,
-          method,
-          authorization,
-          body,
-        }),
-      },
-      25000,
-    );
+  // In native Capacitor APK (or file/capacitor schemes) there is no local Node proxy — call WordPress directly.
+  const isNative =
+    Capacitor.isNativePlatform() ||
+    (typeof window !== 'undefined' &&
+      (window.location.protocol === 'capacitor:' || window.location.protocol === 'file:'));
 
-    if (proxyRes.status !== 404) {
+  let shouldFallbackDirect = isNative;
+  if (!isNative) {
+    try {
+      const proxyRes = await fetchWithTimeout(
+        '/api/wp-proxy',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            siteUrl,
+            path: restPath,
+            method,
+            authorization,
+            body,
+          }),
+        },
+        25000,
+      );
+
+      const contentType = (proxyRes.headers.get('content-type') || '').toLowerCase();
       const text = await proxyRes.text();
-      let parsed: T | null = null;
-      try {
-        parsed = JSON.parse(text) as T;
-      } catch {
-        parsed = null;
+      const parsed = parseJsonSafe<T>(text);
+
+      // Static hosts & Capacitor WebView return index.html (HTTP 200 text/html) for unknown paths like /api/wp-proxy.
+      const looksLikeSpaHtml =
+        contentType.includes('text/html') || text.trimStart().startsWith('<') || parsed === null;
+
+      if (proxyRes.status !== 404 && proxyRes.status !== 405 && !looksLikeSpaHtml) {
+        const errObj = parsed as { message?: string } | null;
+        return {
+          ok: proxyRes.ok,
+          status: proxyRes.status,
+          data: parsed,
+          errorText: proxyRes.ok
+            ? ''
+            : errObj?.message || text.slice(0, 220) || `HTTP ${proxyRes.status}`,
+        };
       }
-      const errObj = parsed as { message?: string } | null;
-      return {
-        ok: proxyRes.ok,
-        status: proxyRes.status,
-        data: parsed,
-        errorText: proxyRes.ok
-          ? ''
-          : errObj?.message || text.slice(0, 220) || `HTTP ${proxyRes.status}`,
-      };
+      shouldFallbackDirect = true;
+    } catch {
+      shouldFallbackDirect = true;
     }
-    shouldFallbackDirect = true;
-  } catch {
-    shouldFallbackDirect = true;
   }
 
   if (!shouldFallbackDirect) {
@@ -139,16 +168,19 @@ async function wpRequest<T>(
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       },
-      22000,
+      25000,
     );
     const text = await directRes.text();
-    let parsed: T | null = null;
-    try {
-      parsed = JSON.parse(text) as T;
-    } catch {
-      parsed = null;
-    }
+    const parsed = parseJsonSafe<T>(text);
     const errObj = parsed as { message?: string } | null;
+    if (directRes.ok && parsed === null) {
+      return {
+        ok: false,
+        status: directRes.status,
+        data: null,
+        errorText: 'Сервер повернув некоректну відповідь (не JSON). Перевірте адресу сайту.',
+      };
+    }
     return {
       ok: directRes.ok,
       status: directRes.status,
@@ -184,7 +216,7 @@ export async function testWpConnection(creds: WpCredentials): Promise<WpConnecti
     '/wp-json/wp/v2/users/me',
     'GET',
   );
-  if (!userRes.ok) {
+  if (!userRes.ok || !userRes.data) {
     if (userRes.status === 401 || userRes.status === 403) {
       return {
         ok: false,
@@ -194,22 +226,22 @@ export async function testWpConnection(creds: WpCredentials): Promise<WpConnecti
     return { ok: false, error: userRes.errorText || `Помилка авторизації (HTTP ${userRes.status})` };
   }
 
-  const statusRes = await wpRequest<{ version?: string; success?: boolean }>(
+  const statusRes = await wpRequest<{ version?: string; success?: boolean; namespace?: string }>(
     { ...creds, siteUrl: normalized },
     '/wp-json/uapm/v1/status',
     'GET',
   );
-  if (!statusRes.ok) {
+  if (!statusRes.ok || !statusRes.data) {
     return {
       ok: false,
-      error: `Авторизацію пройдено (${userRes.data?.name || creds.username}), але UA Project Manager REST API недоступний: ${statusRes.errorText}`,
+      error: `Авторизацію пройдено (${userRes.data.name || creds.username}), але UA Project Manager REST API недоступний: ${statusRes.errorText}`,
     };
   }
 
   return {
     ok: true,
-    userDisplayName: userRes.data?.name || creds.username,
-    pluginVersion: statusRes.data?.version || '',
+    userDisplayName: userRes.data.name || creds.username,
+    pluginVersion: statusRes.data.version || '',
   };
 }
 
