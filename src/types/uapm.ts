@@ -1,5 +1,6 @@
 export type AccordionSectionId = 'projects' | 'payments' | 'mailings' | 'tasks';
 export type ViewMode = 'workspace' | 'settings';
+export type SectionId = 'projects' | 'payments' | 'advertising' | 'tasks' | 'mailings' | 'settings';
 
 export interface WpCredentials {
   siteUrl: string;
