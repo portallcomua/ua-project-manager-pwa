@@ -305,6 +305,10 @@ export function App() {
     });
   }, [commitData]);
 
+  const handleSaveCloudAgentSites = useCallback((sites: WorkspaceStoreData['cloudAgentSites']) => {
+    commitData((prev) => ({ ...prev, cloudAgentSites: sites }));
+  }, [commitData]);
+
   const handleQueueMailing = (campaign: MailingCampaignItem) => {
     const nextState: WorkspaceStoreData = {
       ...dataRef.current,
@@ -690,9 +694,11 @@ export function App() {
                             projects={data.projects}
                             onSaveTask={handleSaveTask}
                             cloudAgentTasks={data.cloudAgentTasks}
+                            cloudAgentSites={data.cloudAgentSites}
                             credentials={data.credentials}
                             isOnline={isOnline}
                             onSaveCloudAgentTask={handleSaveCloudAgentTask}
+                            onSaveCloudAgentSites={handleSaveCloudAgentSites}
                           />
                         )}
                       </div>
