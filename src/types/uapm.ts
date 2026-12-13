@@ -192,6 +192,31 @@ export interface SmsAlertSettings {
   dirty?: boolean;
 }
 
+export type CloudAgentTaskStatus = 'draft' | 'queued_offline' | 'submitting' | 'pending' | 'processing' | 'awaiting_approval' | 'completed' | 'failed' | 'rejected';
+
+export interface CloudAgentTaskItem {
+  localId: string;
+  clientUuid: string;
+  serverId?: number;
+  prompt: string;
+  siteId: string;
+  siteLabel: string;
+  status: CloudAgentTaskStatus;
+  result: string;
+  error: string;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CloudAgentSite {
+  site_id: string;
+  label: string;
+  url: string;
+  main: boolean;
+  connected: boolean;
+}
+
 export interface WorkspaceStoreData {
   credentials: WpCredentials | null;
   offlineModeAccepted: boolean;
@@ -202,6 +227,7 @@ export interface WorkspaceStoreData {
   smsSettings: SmsAlertSettings;
   advertising: AdItem[];
   tasks: TaskItem[];
+  cloudAgentTasks: CloudAgentTaskItem[];
   contactLists: ContactListItem[];
   emailTemplates: EmailTemplateItem[];
   mailingCampaigns: MailingCampaignItem[];
