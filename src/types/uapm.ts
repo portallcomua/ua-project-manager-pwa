@@ -126,9 +126,11 @@ export interface TaskItem {
 
 export interface ContactListItem {
   id: number;
+  source?: 'site_list' | 'contact_list';
   name: string;
   domain: string;
   emails_found: number;
+  sites_count?: number;
   status: string;
   updated_at: string;
 }
@@ -157,6 +159,7 @@ export interface MailingCampaignItem {
   id?: number;
   name: string;
   list_id: number;
+  list_source?: 'site_list' | 'contact_list';
   list_name: string;
   template_id: number;
   template_name: string;

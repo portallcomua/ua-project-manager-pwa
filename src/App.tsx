@@ -570,8 +570,13 @@ export function App() {
                   UA
                 </span>
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-bold text-slate-900 leading-tight">
-                    Project Manager
+                  <div className="flex items-baseline gap-1.5 min-w-0 leading-tight">
+                    <span className="truncate text-sm font-bold text-slate-900">
+                      Project Manager
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-500">
+                      v{import.meta.env.VITE_APP_VERSION || '1.2.20'}
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                     <span>v{APP_VERSION}</span><span aria-hidden="true">·</span>

@@ -51,37 +51,58 @@ add_filter('rest_pre_serve_request', function ($served, $result, $request, $serv
     return $served;
 }, 15, 4);`;
 
-const SNIPPET_SNAPSHOT_SYNC = `// includes/class-uapm-rest-api.php — розширити mobile_snapshot() та mobile_sync_post():
-// 1) У mobile_snapshot() додати:
-// - projects[]: all_projects_url, show_all_projects_link, project_banner_html, project_banner_visible
-// - paybox_services[] з UPB_Services::all() (id, slug, name, enabled, price, currency, term_days, description, freemius_enabled, freemius_product_id, freemius_plan_id, whitelist_emails, whitelist_domains)
-// - $contact_lists з таблиці {$wpdb->prefix}cmsfc_lists, $mailing_campaigns з {$wpdb->prefix}cmsfc_campaigns
-// - об'єднати {$wpdb->prefix}uapm_payments і {$wpdb->prefix}upb_licenses (method = 'freemius') у payments[]
-// 2) У mobile_sync_post() додати оновлення:
-// - projects: price, support_email, wporg_url, all_projects_url, show_all_projects_link, project_banner_html, project_banner_visible
-// - paybox_services: збереження послуг PayBox (основні дані, Freemius та білий список)
-// - tasks: priority, due_date, deleted_at (м'яке видалення/завершення)`;
+const SNIPPET_SNAPSHOT_SYNC = `// includes/class-uapm-rest-api.php — у mobile_snapshot() додати "Списки сайтів" (wp_cmsf_lists) і paybox_services:
+$site_lists = array();
+$cmsf_lists_table = $wpdb->prefix . 'cmsf_lists';
+$cmsf_sites_table = $wpdb->prefix . 'cmsf_sites';
+if (self::mobile_table_exists($cmsf_lists_table) && self::mobile_table_exists($cmsf_sites_table)) {
+    $rows = $wpdb->get_results(
+        "SELECT l.id, l.name, l.updated_at,
+                SUM(CASE WHEN s.state = 'ok' AND (COALESCE(s.email,'') <> '' OR COALESCE(s.emails,'') <> '') THEN 1 ELSE 0 END) AS emails_found,
+                SUM(CASE WHEN s.state = 'ok' THEN 1 ELSE 0 END) AS sites_count
+         FROM {$cmsf_lists_table} l
+         LEFT JOIN {$cmsf_sites_table} s ON s.list_id = l.id
+         GROUP BY l.id
+         ORDER BY l.id DESC
+         LIMIT 300",
+        ARRAY_A
+    );
+    foreach ((array) $rows as $r) {
+        $site_lists[] = array(
+            'id'           => (int) $r['id'],
+            'source'       => 'site_list',
+            'name'         => (string) $r['name'],
+            'domain'       => '',
+            'emails_found' => (int) $r['emails_found'],
+            'sites_count'  => (int) $r['sites_count'],
+            'status'       => 'ready',
+            'updated_at'   => (string) $r['updated_at'],
+        );
+    }
+}
+// У return array(...) додати:
+// 'site_lists'      => $site_lists,
+// 'paybox_services' => array_values((array) $paybox_services),`;
 
-const SNIPPET_MAILINGS_REST = `// includes/class-uapm-rest-api.php — зареєструвати маршрути у register_routes():
-register_rest_route('uapm/v1', '/mailings/launch', [
-    'methods'             => 'POST',
-    'callback'            => [__CLASS__, 'launch_mailings'],
-    'permission_callback' => [__CLASS__, 'check_admin_permission'],
-]);
-
-register_rest_route('uapm/v1', '/mailings/progress', [
-    'methods'             => 'GET',
-    'callback'            => [__CLASS__, 'get_mailings_progress'],
-    'permission_callback' => [__CLASS__, 'check_admin_permission'],
-]);
-
-// includes/embedded/web-finder/contacts.php — у launch_mailings():
-// 1) Для кожного елемента campaigns[] (list_id, template_id, name):
-//    - створити рядок у wp_cmsfc_campaigns з status = 'running' і поточним часом created_at
-//    - скопіювати активні email із wp_cmsfc_contacts (без блеклиста) у wp_cmsfc_recipients зі статусом 'pending'
-// 2) Запланувати wp_schedule_single_event(time() + 5, 'uapm_cmsfc_cron_step', [$campaign_id]);
-// 3) У крон-обробнику uapm_cmsfc_cron_step відправляти по 15-20 листів за крок;
-//    якщо pending == 0 -> status = (sent > 0 ? 'completed' : 'failed'), інакше перепланувати наступний крок через 20 сек.`;
+const SNIPPET_MAILINGS_REST = `// includes/class-uapm-rest-api.php — у mailings_launch() підтримати list_source === 'site_list':
+$list_source = sanitize_key($item['list_source'] ?? 'contact_list');
+if ($list_source === 'site_list') {
+    $site_rows = $wpdb->get_results($wpdb->prepare(
+        "SELECT email, emails, url, domain FROM {$wpdb->prefix}cmsf_sites
+         WHERE list_id = %d AND state = 'ok' AND (COALESCE(email,'') <> '' OR COALESCE(emails,'') <> '')
+         ORDER BY id ASC",
+        $list_id
+    ), ARRAY_A);
+    foreach ((array) $site_rows as $srow) {
+        $raw_list = trim((string) ($srow['email'] ?? '')) !== '' ? (string) $srow['email'] : (string) ($srow['emails'] ?? '');
+        foreach (preg_split('/[,;\\s]+/', $raw_list, -1, PREG_SPLIT_NO_EMPTY) as $part) {
+            $email = strtolower(sanitize_email($part));
+            if (!is_email($email)) continue;
+            if (function_exists('\\\\UAPM\\\\WebFinder\\\\cmsf_contact_is_blocked') && \\UAPM\\WebFinder\\cmsf_contact_is_blocked($email)) continue;
+            // Додати $email у wp_cmsfc_recipients з source_url = $srow['url'] ?: 'https://' . $srow['domain']
+        }
+    }
+}`;
 
 const SNIPPET_WP_ADMIN_UI = `<!-- includes/embedded/web-finder/contacts.php — у вкладці "Списки розсилки" -->
 <style>

@@ -330,6 +330,7 @@ interface RawMobileSnapshot {
   paybox_settings?: Record<string, unknown>;
   sms_settings?: Record<string, unknown>;
   email_templates?: Array<Record<string, unknown>>;
+  site_lists?: Array<Record<string, unknown>>;
   contact_lists?: Array<Record<string, unknown>>;
   mailing_campaigns?: Array<Record<string, unknown>>;
 }
@@ -600,16 +601,54 @@ function mergeTemplates(serverRows: Array<Record<string, unknown>> | undefined, 
   return merged;
 }
 
-function mergeContactLists(serverRows: Array<Record<string, unknown>> | undefined, localRows: ContactListItem[]): ContactListItem[] {
-  if (!Array.isArray(serverRows)) return localRows;
-  return serverRows.map((row) => ({
-    id: Number(row.id ?? 0),
-    name: String(row.name ?? row.domain ?? `Список #${row.id}`),
-    domain: String(row.domain ?? ''),
-    emails_found: Number(row.emails_found ?? row.count ?? 0),
-    status: String(row.status ?? 'ready'),
-    updated_at: String(row.updated_at ?? ''),
-  }));
+function mergeContactLists(
+  serverSiteLists: Array<Record<string, unknown>> | undefined,
+  serverContactLists: Array<Record<string, unknown>> | undefined,
+  localRows: ContactListItem[],
+): ContactListItem[] {
+  if (!Array.isArray(serverSiteLists) && !Array.isArray(serverContactLists)) {
+    return localRows;
+  }
+
+  const seen = new Set<string>();
+  const result: ContactListItem[] = [];
+
+  const pushRow = (row: Record<string, unknown>, defaultSource: 'site_list' | 'contact_list') => {
+    const id = Number(row.id ?? 0);
+    if (!id) return;
+    const source: 'site_list' | 'contact_list' =
+      row.source === 'site_list'
+        ? 'site_list'
+        : row.source === 'contact_list'
+          ? 'contact_list'
+          : defaultSource;
+    const key = `${source}:${id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const sitesCount = Number(row.sites_count ?? row.ok_count ?? 0);
+    const emailsFound = Number(row.emails_found ?? row.email_count ?? row.count ?? sitesCount ?? 0);
+
+    result.push({
+      id,
+      source,
+      name: String(row.name ?? row.domain ?? `Список #${id}`),
+      domain: String(row.domain ?? ''),
+      emails_found: emailsFound,
+      ...(sitesCount > 0 ? { sites_count: sitesCount } : {}),
+      status: String(row.status ?? 'ready'),
+      updated_at: String(row.updated_at ?? ''),
+    });
+  };
+
+  for (const row of serverSiteLists ?? []) {
+    pushRow(row, 'site_list');
+  }
+  for (const row of serverContactLists ?? []) {
+    pushRow(row, 'contact_list');
+  }
+
+  return result;
 }
 
 function mergeCampaigns(
@@ -643,6 +682,12 @@ function mergeCampaigns(
       id,
       name: String(row.name ?? prev?.name ?? `Розсилка #${id}`),
       list_id: Number(row.list_id ?? prev?.list_id ?? 0),
+      list_source:
+        row.list_source === 'site_list'
+          ? 'site_list'
+          : row.list_source === 'contact_list'
+            ? 'contact_list'
+            : prev?.list_source,
       list_name: String(row.list_name ?? prev?.list_name ?? ''),
       template_id: Number(row.template_id ?? prev?.template_id ?? 0),
       template_name: String(row.template_name ?? prev?.template_name ?? ''),
@@ -855,6 +900,7 @@ export async function runFullSync(
         local_id: c.localId,
         name: c.name,
         list_id: c.list_id,
+        list_source: c.list_source || 'contact_list',
         template_id: c.template_id,
         auto_launch: true,
         send_to_all: true,
@@ -916,7 +962,7 @@ export async function runFullSync(
     payBoxServices: mergePayBoxServices(snap.paybox_services, clearedLocal.payBoxServices),
     advertising: mergeAds(snap.advertising, clearedLocal.advertising),
     tasks: mergeTasks(snap.tasks, clearedLocal.tasks),
-    contactLists: mergeContactLists(snap.contact_lists, data.contactLists),
+    contactLists: mergeContactLists(snap.site_lists, snap.contact_lists, data.contactLists),
     emailTemplates: mergeTemplates(snap.email_templates, clearedLocal.emailTemplates),
     mailingCampaigns: mergedCampaigns,
     syncState: {

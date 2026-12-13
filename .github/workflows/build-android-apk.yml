@@ -96,8 +96,9 @@ jobs:
             const fs = require("fs");
             const p = "android/app/build.gradle";
             let g = fs.readFileSync(p, "utf8");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
             const vCode = 20 + Number(process.env.GITHUB_RUN_NUMBER || 1);
-            const vName = "1.2." + (process.env.GITHUB_RUN_NUMBER || 1);
+            const vName = pkg.version || ("1.2." + (process.env.GITHUB_RUN_NUMBER || 1));
             g = g.replace(/versionCode\s+\d+/, "versionCode " + vCode).replace(/versionName\s+"[^"]+"/, "versionName \"" + vName + "\"");
             const signingBlock = `\n    signingConfigs {\n        release {\n            storeFile file("uapm-debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n`;
             g = g.replace(/android\s*\{/, "android {" + signingBlock);

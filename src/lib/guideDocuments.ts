@@ -48,12 +48,13 @@ add_filter('rest_pre_serve_request', function ($served, $result, $request, $serv
    customer_email, activation_target, activation_type ('domain'|'email'),
    amount, received_amount, currency, payment_status, activation_status, environment, updated_at.
 
-4) paybox_settings:
-   Повертати з get_option('upb_services', []):
-   freemius_enabled, konvert_enabled, konvert_default_url, konvert_payee, default_currency, updated_at.
+4) paybox_services і paybox_settings:
+   Повертати paybox_services[] з UPB_Services::all() та paybox_settings з UPB_Settings::all().
 
-5) contact_lists[]:
-   Вибірка готових списків із {$wpdb->prefix}cmsfc_lists (id, name, domain, emails_found, status, updated_at).
+5) site_lists[] (Списки сайтів — HivePress, WooCommerce тощо) + contact_lists[]:
+   - site_lists[]: вибірка з {$wpdb->prefix}cmsf_lists + підрахунок сайтів з email у {$wpdb->prefix}cmsf_sites
+     (id, source='site_list', name, emails_found, sites_count, status='ready', updated_at).
+   - contact_lists[]: вибірка готових списків із {$wpdb->prefix}cmsfc_lists (id, source='contact_list', name, domain, emails_found, status, updated_at).
 
 6) mailing_campaigns[]:
    Вибірка з {$wpdb->prefix}cmsfc_campaigns із LEFT JOIN назви списку та шаблону + total з {$wpdb->prefix}cmsfc_recipients:
@@ -68,11 +69,9 @@ add_filter('rest_pre_serve_request', function ($served, $result, $request, $serv
 3. РОЗШИРЕННЯ POST /wp-json/uapm/v1/mobile/sync -> mobile_sync_post()
 Файл: includes/class-uapm-rest-api.php
 -------------------------------------------------------------------------------------
-- projects[]: якщо server_id/id порожній -> створювати новий проєкт; якщо є -> оновлювати (вкл. price, support_email, wporg_url).
+- projects[]: якщо server_id/id порожній -> створювати новий проєкт; якщо є -> оновлювати (вкл. price, support_email, wporg_url, all_projects_url, show_all_projects_link, project_banner_html, project_banner_visible).
 - tasks[]: звіряти по uuid (task_uuid), підтримати priority, due_date, deleted_at (м'яке видалення).
-- payments[] і paybox_settings: оновлювати/створювати оплати та upb_services.
-- advertising[]: підтримати створення нових банерів і оновлення banner_html (wp_kses_post), currency, start_date, end_date, advertiser_email.
-- email_templates[]: підтримати створення нових та оновлення шаблонів.
+- payments[] і paybox_services: оновлювати/створювати оплати та послуги PayBox (основні дані, Freemius, білий список).
 - sms_settings: оновлювати update_option('uapm_sms_settings', ...) (масив phones до 5 номерів).
 - Повертати оновлений mobile_snapshot() + applied.
 
@@ -80,14 +79,15 @@ add_filter('rest_pre_serve_request', function ($served, $result, $request, $serv
 4. REST-МАРШРУТИ І ФОНОВА ЧЕРГА РОЗСИЛОК (WP-CRON)
 Файли: includes/class-uapm-rest-api.php, includes/embedded/web-finder/contacts.php
 -------------------------------------------------------------------------------------
-Зареєструвати з permission_callback => check_admin_permission:
+Зареєструвати з permission_callback => mobile_permissions:
 - POST /wp-json/uapm/v1/mailings/launch
 - GET  /wp-json/uapm/v1/mailings/progress
 
 Логіка POST /mailings/launch:
-1) Приймає campaigns[] (local_id, name, list_id, template_id).
+1) Приймає campaigns[] (local_id, name, list_id, list_source: 'site_list' | 'contact_list', template_id).
 2) Створює рядок у wp_cmsfc_campaigns зі статусом 'running' і датою created_at = current_time('mysql').
-3) Копіює активні email зі списку list_id у wp_cmsfc_recipients, виключаючи wp_cmsfc_blacklist.
+3) Якщо list_source === 'site_list' -> бере email із {$wpdb->prefix}cmsf_sites (state='ok' і непорожній email/emails);
+   інакше бере активні email із {$wpdb->prefix}cmsfc_contacts; виключає wp_cmsfc_blacklist.
 4) Якщо одержувачів 0 -> status = 'failed' + error_message.
 5) Інакше планує wp_schedule_single_event(time() + 3, 'uapm_cmsfc_cron_step', [$campaign_id]) та spawn_cron().
 

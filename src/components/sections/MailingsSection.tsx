@@ -16,6 +16,10 @@ interface MailingsSectionProps {
   onRefreshProgress: () => void;
 }
 
+function getListKey(listObj: ContactListItem): string {
+  return `${listObj.source ?? 'contact_list'}-${listObj.id}`;
+}
+
 export function MailingsSection({
   lists,
   templates,
@@ -24,24 +28,25 @@ export function MailingsSection({
   onQueueMailing,
   onRefreshProgress,
 }: MailingsSectionProps) {
-  const [expandedListId, setExpandedListId] = useState<number | null>(null);
-  const [templateByList, setTemplateByList] = useState<Record<number, number>>({});
+  const [expandedListKey, setExpandedListKey] = useState<string | null>(null);
+  const [templateByList, setTemplateByList] = useState<Record<string, number>>({});
   const [launchedNotice, setLaunchedNotice] = useState<string | null>(null);
 
-  const getTemplateIdForList = (listId: number): number => {
-    const chosen = templateByList[listId];
+  const getTemplateIdForList = (listKey: string): number => {
+    const chosen = templateByList[listKey];
     if (chosen && templates.some((t) => t.id === chosen)) return chosen;
     return templates[0]?.id ?? 0;
   };
 
-  const handleToggleList = (listId: number) => {
+  const handleToggleList = (listKey: string) => {
     setLaunchedNotice(null);
-    setExpandedListId((prev) => (prev === listId ? null : listId));
+    setExpandedListKey((prev) => (prev === listKey ? null : listKey));
   };
 
   const handleLaunchList = (e: FormEvent, listObj: ContactListItem) => {
     e.preventDefault();
-    const tplId = getTemplateIdForList(listObj.id);
+    const listKey = getListKey(listObj);
+    const tplId = getTemplateIdForList(listKey);
     const tplObj = templates.find((t) => t.id === tplId);
     if (!tplObj || !tplObj.id) return;
 
@@ -50,6 +55,7 @@ export function MailingsSection({
       localId: `loc-camp-${generateUuid()}`,
       name: `${listObj.name} — ${tplObj.name}`,
       list_id: listObj.id,
+      list_source: listObj.source ?? 'contact_list',
       list_name: listObj.name,
       template_id: tplObj.id,
       template_name: tplObj.name,
@@ -63,7 +69,7 @@ export function MailingsSection({
       dirty: true,
     });
 
-    setExpandedListId(null);
+    setExpandedListKey(null);
     setLaunchedNotice(
       isOnline
         ? `Розсилка по списку «${listObj.name}» запущена! Стежте за прогресом нижче.`
@@ -95,14 +101,16 @@ export function MailingsSection({
         ) : (
           <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
             {lists.map((listObj) => {
-              const isOpen = expandedListId === listObj.id;
-              const selectedTplId = getTemplateIdForList(listObj.id);
+              const listKey = getListKey(listObj);
+              const isOpen = expandedListKey === listKey;
+              const selectedTplId = getTemplateIdForList(listKey);
+              const isSiteList = listObj.source === 'site_list';
 
               return (
-                <div key={listObj.id}>
+                <div key={listKey}>
                   <button
                     type="button"
-                    onClick={() => handleToggleList(listObj.id)}
+                    onClick={() => handleToggleList(listKey)}
                     aria-expanded={isOpen}
                     className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-slate-50 transition-colors cursor-pointer min-h-[56px]"
                   >
@@ -111,8 +119,16 @@ export function MailingsSection({
                         {listObj.name}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 tabular-nums">
-                        {listObj.domain && <span className="truncate max-w-[180px]">{listObj.domain}</span>}
-                        {listObj.domain && <span aria-hidden="true">·</span>}
+                        <span className="font-medium text-slate-600">
+                          {isSiteList ? 'Списки сайтів' : 'Збір контактів'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        {listObj.domain && (
+                          <>
+                            <span className="truncate max-w-[160px]">{listObj.domain}</span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
                         <span className="font-mono font-semibold text-slate-700">
                           {listObj.emails_found} email
                         </span>
@@ -146,7 +162,7 @@ export function MailingsSection({
                               onChange={(e) =>
                                 setTemplateByList((prev) => ({
                                   ...prev,
-                                  [listObj.id]: Number(e.target.value),
+                                  [listKey]: Number(e.target.value),
                                 }))
                               }
                               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[48px]"
