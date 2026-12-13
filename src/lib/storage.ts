@@ -37,6 +37,7 @@ export const INITIAL_WORKSPACE_DATA: WorkspaceStoreData = {
   smsSettings: DEFAULT_SMS_SETTINGS,
   advertising: [],
   tasks: [],
+  cloudAgentTasks: [],
   contactLists: [],
   emailTemplates: [],
   mailingCampaigns: [],
@@ -117,6 +118,7 @@ function normalizeWorkspaceData(raw: Partial<WorkspaceStoreData> | null | undefi
     },
     advertising: Array.isArray(raw.advertising) ? raw.advertising : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
+    cloudAgentTasks: Array.isArray(raw.cloudAgentTasks) ? raw.cloudAgentTasks : [],
     contactLists: Array.isArray(raw.contactLists) ? raw.contactLists : [],
     emailTemplates: Array.isArray(raw.emailTemplates) ? raw.emailTemplates : [],
     mailingCampaigns: Array.isArray(raw.mailingCampaigns) ? raw.mailingCampaigns : [],
@@ -226,6 +228,7 @@ export function countPendingChanges(data: WorkspaceStoreData): number {
   if (data.smsSettings.dirty) count += 1;
   count += data.advertising.filter((a) => a.dirty).length;
   count += data.tasks.filter((t) => t.dirty).length;
+  count += data.cloudAgentTasks.filter((t) => t.status === 'queued_offline' || t.status === 'submitting').length;
   count += data.emailTemplates.filter((t) => t.dirty).length;
   count += data.mailingCampaigns.filter(
     (c) => c.dirty || (c.status === 'queued_offline' && c.auto_launch),
