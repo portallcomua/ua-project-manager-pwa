@@ -468,6 +468,7 @@ function mergePayBoxServices(
       merged.push(prev);
       continue;
     }
+    const rawMode = String(row.payment_mode ?? '');
     merged.push({
       localId: prev?.localId || `srv-svc-${id}`,
       id,
@@ -475,13 +476,15 @@ function mergePayBoxServices(
       name: String(row.name ?? ''),
       enabled: Boolean(Number(row.enabled ?? 1)),
       price: String(row.price ?? '0'),
-      currency: (String(row.currency ?? 'USD') as PayBoxServiceItem['currency']),
-      term_days: String(row.term_days ?? row.freemius_term ?? '365'),
+      currency: (String(row.currency ?? prev?.currency ?? 'USD') as PayBoxServiceItem['currency']),
+      term_days: String(row.days ?? row.term_days ?? row.freemius_term ?? '365'),
       description: String(row.description ?? ''),
       freemius_enabled:
         row.freemius_enabled !== undefined
           ? Boolean(Number(row.freemius_enabled))
-          : Boolean(row.freemius_product_id),
+          : rawMode !== ''
+            ? rawMode === 'freemius' || rawMode === 'both'
+            : Boolean(row.freemius_product_id),
       freemius_product_id: String(row.freemius_product_id ?? ''),
       freemius_plan_id: String(row.freemius_plan_id ?? ''),
       whitelist_emails: String(row.whitelist_emails ?? ''),
@@ -626,8 +629,10 @@ function mergeContactLists(
     if (seen.has(key)) return;
     seen.add(key);
 
-    const sitesCount = Number(row.sites_count ?? row.ok_count ?? 0);
-    const emailsFound = Number(row.emails_found ?? row.email_count ?? row.count ?? sitesCount ?? 0);
+    const sitesCount = Number(row.total_sites ?? row.sites_count ?? row.ok_count ?? 0);
+    const emailsFound = Number(
+      row.sites_with_email ?? row.emails_found ?? row.email_count ?? row.count ?? sitesCount ?? 0,
+    );
 
     result.push({
       id,
@@ -812,6 +817,7 @@ export async function runFullSync(
         enabled: s.enabled ? 1 : 0,
         price: s.price,
         currency: s.currency,
+        days: Number(s.term_days) || 9999,
         term_days: s.term_days,
         description: s.description,
         freemius_enabled: s.freemius_enabled ? 1 : 0,

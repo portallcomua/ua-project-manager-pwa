@@ -9,7 +9,7 @@ export default defineConfig(() => {
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
     version?: string;
   };
-  const appVersion = process.env.VITE_APP_VERSION || pkg.version || '1.2.51';
+  const appVersion = process.env.VITE_APP_VERSION || pkg.version || '1.2.52';
 
   return {
     define: {
