@@ -36,6 +36,8 @@ import {
 import { checkServerReachable, createCloudAgentTask, fetchCloudAgentSites, fetchCloudAgentTasks, pollMailingProgress, runFullSync } from './lib/wpClient';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { APP_VERSION } from './lib/appVersion';
+import { Capacitor } from '@capacitor/core';
+import { ApkInstaller } from './lib/apkInstaller';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { LoginSetupScreen } from './components/LoginSetupScreen';
 import { ProjectsSection } from './components/sections/ProjectsSection';
@@ -73,6 +75,7 @@ export function App() {
   const [openAccordion, setOpenAccordion] = useState<AccordionSectionId | null>(null);
   const [data, setData] = useState<WorkspaceStoreData>(INITIAL_WORKSPACE_DATA);
   const [appUpdate, setAppUpdate] = useState<{ version: string; downloadUrl: string } | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -96,6 +99,23 @@ export function App() {
     void checkLatestApk();
     return () => { active = false; };
   }, []);
+
+  const handleInstallUpdate = async () => {
+    if (!appUpdate || installingUpdate) return;
+    setInstallingUpdate(true);
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await ApkInstaller.downloadAndInstall({ url: appUpdate.downloadUrl, fileName: 'UA-Project-Manager-update.apk' });
+      } else {
+        window.open(appUpdate.downloadUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Не вдалося запустити встановлення оновлення.';
+      window.alert(message);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
 
   const dataRef = useRef<WorkspaceStoreData>(INITIAL_WORKSPACE_DATA);
   const syncLockRef = useRef(false);
@@ -613,8 +633,8 @@ export function App() {
               <p className="text-sm font-bold text-slate-900">Доступна нова версія UA Project Manager v{appUpdate.version}</p>
               <p className="mt-0.5 text-xs text-slate-600">Поточна версія: v{APP_VERSION}. Для APK Android відкриє системне підтвердження оновлення.</p>
             </div>
-            <button type="button" onClick={() => window.location.assign(appUpdate.downloadUrl)} className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800">
-              <RefreshCw className="h-4 w-4" />Оновити
+            <button type="button" onClick={() => void handleInstallUpdate()} disabled={installingUpdate} className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60">
+              <RefreshCw className={`h-4 w-4 ${installingUpdate ? 'animate-spin' : ''}`} />{installingUpdate ? 'Завантаження…' : 'Оновити'}
             </button>
           </section>
         ) : null}
