@@ -32,6 +32,8 @@ jobs:
       - name: Install dependencies & build web bundle
         run: |
           npm install --legacy-peer-deps
+          echo "VITE_APP_VERSION=1.2.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          npm run lint
           npm run build
           rm -rf dist/downloads dist/assets/aistudio
 
