@@ -21,6 +21,7 @@ import type {
   PaymentItem,
   ProjectItem,
   SmsAlertSettings,
+  CloudAgentTaskItem,
   TaskItem,
   ViewMode,
   WpCredentials,
@@ -289,6 +290,20 @@ export function App() {
     scheduleAutoSync();
   };
 
+  const handleSaveCloudAgentTask = useCallback((task: CloudAgentTaskItem) => {
+    commitData((prev) => {
+      const index = prev.cloudAgentTasks.findIndex((item) =>
+        item.localId === task.localId ||
+        (task.clientUuid && item.clientUuid === task.clientUuid) ||
+        (task.serverId && item.serverId === task.serverId),
+      );
+      if (index < 0) return { ...prev, cloudAgentTasks: [task, ...prev.cloudAgentTasks] };
+      const next = [...prev.cloudAgentTasks];
+      next[index] = { ...next[index], ...task, localId: next[index].localId };
+      return { ...prev, cloudAgentTasks: next };
+    });
+  }, [commitData]);
+
   const handleQueueMailing = (campaign: MailingCampaignItem) => {
     const nextState: WorkspaceStoreData = {
       ...dataRef.current,
@@ -373,7 +388,7 @@ export function App() {
   const mailingsDirty = data.mailingCampaigns.filter(
     (c) => c.dirty || (c.status === 'queued_offline' && c.auto_launch),
   ).length;
-  const tasksDirty = data.tasks.filter((t) => t.dirty).length;
+  const tasksDirty = data.tasks.filter((t) => t.dirty).length + data.cloudAgentTasks.filter((t) => t.status === 'queued_offline' || t.status === 'submitting').length;
 
   const ACCORDIONS: Array<{
     id: AccordionSectionId;
@@ -672,6 +687,10 @@ export function App() {
                             tasks={data.tasks}
                             projects={data.projects}
                             onSaveTask={handleSaveTask}
+                            cloudAgentTasks={data.cloudAgentTasks}
+                            credentials={data.credentials}
+                            isOnline={isOnline}
+                            onSaveCloudAgentTask={handleSaveCloudAgentTask}
                           />
                         )}
                       </div>
