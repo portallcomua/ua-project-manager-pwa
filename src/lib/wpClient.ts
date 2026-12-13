@@ -3,6 +3,7 @@ import type {
   ContactListItem,
   EmailTemplateItem,
   MailingCampaignItem,
+  PayBoxServiceItem,
   PayBoxSettings,
   PaymentItem,
   ProjectItem,
@@ -53,6 +54,22 @@ interface HttpResult<T> {
   errorText: string;
 }
 
+// Universal timeout fetch that works on older Android WebViews without AbortSignal.timeout()
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, {
+      ...init,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } finally {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+    }
+  }
+}
+
 async function wpRequest<T>(
   creds: WpCredentials,
   restPath: string,
@@ -62,24 +79,26 @@ async function wpRequest<T>(
   const siteUrl = normalizeSiteUrl(creds.siteUrl);
   const authorization = encodeBasicAuth(creds.username, creds.appPassword);
 
-  // Use Express CORS proxy when running alongside server.ts; fall back cleanly to direct REST fetch.
   let shouldFallbackDirect = false;
   try {
-    const proxyRes = await fetch('/api/wp-proxy', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+    const proxyRes = await fetchWithTimeout(
+      '/api/wp-proxy',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          siteUrl,
+          path: restPath,
+          method,
+          authorization,
+          body,
+        }),
       },
-      body: JSON.stringify({
-        siteUrl,
-        path: restPath,
-        method,
-        authorization,
-        body,
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
+      25000,
+    );
 
     if (proxyRes.status !== 404) {
       const text = await proxyRes.text();
@@ -89,24 +108,17 @@ async function wpRequest<T>(
       } catch {
         parsed = null;
       }
-      // A standalone PWA may receive the app's HTML shell (HTTP 200) for
-      // this relative proxy URL. Only accept a real JSON proxy response;
-      // otherwise continue with the direct WordPress REST request.
-      if (parsed !== null) {
-        const errObj = parsed as { message?: string } | null;
-        return {
-          ok: proxyRes.ok,
-          status: proxyRes.status,
-          data: parsed,
-          errorText: proxyRes.ok
-            ? ''
-            : errObj?.message || text.slice(0, 220) || `HTTP ${proxyRes.status}`,
-        };
-      }
-      shouldFallbackDirect = true;
-    } else {
-      shouldFallbackDirect = true;
+      const errObj = parsed as { message?: string } | null;
+      return {
+        ok: proxyRes.ok,
+        status: proxyRes.status,
+        data: parsed,
+        errorText: proxyRes.ok
+          ? ''
+          : errObj?.message || text.slice(0, 220) || `HTTP ${proxyRes.status}`,
+      };
     }
+    shouldFallbackDirect = true;
   } catch {
     shouldFallbackDirect = true;
   }
@@ -116,16 +128,19 @@ async function wpRequest<T>(
   }
 
   try {
-    const directRes = await fetch(`${siteUrl}${restPath}`, {
-      method,
-      headers: {
-        Authorization: authorization,
-        Accept: 'application/json',
-        ...(body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+    const directRes = await fetchWithTimeout(
+      `${siteUrl}${restPath}`,
+      {
+        method,
+        headers: {
+          Authorization: authorization,
+          Accept: 'application/json',
+          ...(body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(22000),
-    });
+      22000,
+    );
     const text = await directRes.text();
     let parsed: T | null = null;
     try {
@@ -215,6 +230,7 @@ interface RawMobileSnapshot {
   tasks?: Array<Record<string, unknown>>;
   advertising?: Array<Record<string, unknown>>;
   payments?: Array<Record<string, unknown>>;
+  paybox_services?: Array<Record<string, unknown>>;
   paybox_settings?: Record<string, unknown>;
   sms_settings?: Record<string, unknown>;
   email_templates?: Array<Record<string, unknown>>;
@@ -256,30 +272,45 @@ function mergeProjects(serverRows: Array<Record<string, unknown>> | undefined, l
       wporg_url: String(row.wporg_url ?? ''),
       price: String(row.price ?? prev?.price ?? ''),
       support_email: String(row.support_email ?? prev?.support_email ?? ''),
+      all_projects_url: String(row.all_projects_url ?? prev?.all_projects_url ?? ''),
+      show_all_projects_link:
+        row.show_all_projects_link !== undefined
+          ? Boolean(Number(row.show_all_projects_link))
+          : (prev?.show_all_projects_link ?? true),
+      project_banner_html: String(row.project_banner_html ?? prev?.project_banner_html ?? ''),
+      project_banner_visible:
+        row.project_banner_visible !== undefined
+          ? Boolean(Number(row.project_banner_visible))
+          : (prev?.project_banner_visible ?? true),
       updated_at: String(row.updated_at ?? ''),
       dirty: false,
     });
     if (id) byId.delete(id);
   }
 
-  // Keep unsynced local-only entries
   for (const rem of dirtyOnly) merged.unshift(rem);
   return merged;
 }
 
 function mergePayments(serverRows: Array<Record<string, unknown>> | undefined, localRows: PaymentItem[]): PaymentItem[] {
-  const byId = new Map<string, PaymentItem>();
+  const byKey = new Map<string, PaymentItem>();
   const dirtyUnsynced: PaymentItem[] = [];
   for (const p of localRows) {
-    if (p.dirty && !p.id) dirtyUnsynced.push(p);
-    else if (p.id) byId.set(`${p.source ?? 'uapm_payment'}:${p.id}`, p);
+    if (p.dirty && !p.id) {
+      dirtyUnsynced.push(p);
+    } else if (p.id) {
+      const key = `${p.source ?? 'uapm_payment'}:${p.id}`;
+      byKey.set(key, p);
+    }
   }
 
   const merged: PaymentItem[] = [];
   for (const row of serverRows ?? []) {
     const id = Number(row.id ?? 0);
-    const source = String(row.source ?? 'uapm_payment') === 'upb_license' ? 'upb_license' : 'uapm_payment';
-    const prev = id ? byId.get(`${source}:${id}`) : undefined;
+    const source: PaymentItem['source'] =
+      String(row.source ?? 'uapm_payment') === 'upb_license' ? 'upb_license' : 'uapm_payment';
+    const key = `${source}:${id}`;
+    const prev = id ? byKey.get(key) : undefined;
     if (prev?.dirty) {
       merged.push(prev);
       continue;
@@ -304,7 +335,7 @@ function mergePayments(serverRows: Array<Record<string, unknown>> | undefined, l
       activation_type: String(row.activation_type ?? 'domain') === 'email' ? 'email' : 'domain',
       amount: String(row.amount ?? '0'),
       received_amount: String(row.received_amount ?? row.amount ?? '0'),
-      currency: String(row.currency ?? 'UAH'),
+      currency: String(row.currency ?? 'USD'),
       payment_status: (String(row.payment_status ?? 'pending') as PaymentItem['payment_status']),
       activation_status: (String(row.activation_status ?? 'pending') as PaymentItem['activation_status']),
       environment: String(row.environment ?? 'production') === 'sandbox' ? 'sandbox' : 'production',
@@ -313,6 +344,56 @@ function mergePayments(serverRows: Array<Record<string, unknown>> | undefined, l
       dirty: false,
     });
   }
+  for (const rem of dirtyUnsynced) merged.unshift(rem);
+  return merged;
+}
+
+function mergePayBoxServices(
+  serverRows: Array<Record<string, unknown>> | undefined,
+  localRows: PayBoxServiceItem[],
+): PayBoxServiceItem[] {
+  if (!Array.isArray(serverRows)) {
+    return localRows;
+  }
+
+  const byId = new Map<number, PayBoxServiceItem>();
+  const dirtyUnsynced: PayBoxServiceItem[] = [];
+  for (const s of localRows) {
+    if (s.dirty && !s.id) dirtyUnsynced.push(s);
+    else if (s.id) byId.set(s.id, s);
+  }
+
+  const merged: PayBoxServiceItem[] = [];
+  for (const row of serverRows) {
+    const id = Number(row.id ?? 0);
+    const prev = id ? byId.get(id) : undefined;
+    if (prev?.dirty) {
+      merged.push(prev);
+      continue;
+    }
+    merged.push({
+      localId: prev?.localId || `srv-svc-${id}`,
+      id,
+      slug: String(row.slug ?? ''),
+      name: String(row.name ?? ''),
+      enabled: Boolean(Number(row.enabled ?? 1)),
+      price: String(row.price ?? '0'),
+      currency: (String(row.currency ?? 'USD') as PayBoxServiceItem['currency']),
+      term_days: String(row.term_days ?? row.freemius_term ?? '365'),
+      description: String(row.description ?? ''),
+      freemius_enabled:
+        row.freemius_enabled !== undefined
+          ? Boolean(Number(row.freemius_enabled))
+          : Boolean(row.freemius_product_id),
+      freemius_product_id: String(row.freemius_product_id ?? ''),
+      freemius_plan_id: String(row.freemius_plan_id ?? ''),
+      whitelist_emails: String(row.whitelist_emails ?? ''),
+      whitelist_domains: String(row.whitelist_domains ?? ''),
+      updated_at: String(row.updated_at ?? ''),
+      dirty: false,
+    });
+  }
+
   for (const rem of dirtyUnsynced) merged.unshift(rem);
   return merged;
 }
@@ -424,7 +505,7 @@ function mergeTemplates(serverRows: Array<Record<string, unknown>> | undefined, 
 }
 
 function mergeContactLists(serverRows: Array<Record<string, unknown>> | undefined, localRows: ContactListItem[]): ContactListItem[] {
-  if (!serverRows || serverRows.length === 0) return localRows;
+  if (!Array.isArray(serverRows)) return localRows;
   return serverRows.map((row) => ({
     id: Number(row.id ?? 0),
     name: String(row.name ?? row.domain ?? `Список #${row.id}`),
@@ -503,6 +584,7 @@ export async function runFullSync(
   const creds = data.credentials;
   const dirtyProjects = data.projects.filter((p) => p.dirty);
   const dirtyPayments = data.payments.filter((p) => p.dirty);
+  const dirtyServices = data.payBoxServices.filter((s) => s.dirty);
   const dirtyAds = data.advertising.filter((a) => a.dirty);
   const dirtyTasks = data.tasks.filter((t) => t.dirty);
   const dirtyTemplates = data.emailTemplates.filter((t) => t.dirty);
@@ -513,6 +595,7 @@ export async function runFullSync(
   const hasOutgoing =
     dirtyProjects.length > 0 ||
     dirtyPayments.length > 0 ||
+    dirtyServices.length > 0 ||
     dirtyAds.length > 0 ||
     dirtyTasks.length > 0 ||
     dirtyTemplates.length > 0 ||
@@ -534,6 +617,10 @@ export async function runFullSync(
         wporg_url: p.wporg_url,
         price: p.price,
         support_email: p.support_email,
+        all_projects_url: p.all_projects_url,
+        show_all_projects_link: p.show_all_projects_link ? 1 : 0,
+        project_banner_html: p.project_banner_html,
+        project_banner_visible: p.project_banner_visible ? 1 : 0,
       })),
       tasks: dirtyTasks.map((t) => ({
         uuid: t.uuid,
@@ -575,6 +662,22 @@ export async function runFullSync(
         currency: p.currency,
         payment_status: p.payment_status,
         activation_status: p.activation_status,
+      })),
+      paybox_services: dirtyServices.map((s) => ({
+        server_id: s.id,
+        id: s.id,
+        slug: s.slug,
+        name: s.name,
+        enabled: s.enabled ? 1 : 0,
+        price: s.price,
+        currency: s.currency,
+        term_days: s.term_days,
+        description: s.description,
+        freemius_enabled: s.freemius_enabled ? 1 : 0,
+        freemius_product_id: s.freemius_product_id,
+        freemius_plan_id: s.freemius_plan_id,
+        whitelist_emails: s.whitelist_emails,
+        whitelist_domains: s.whitelist_domains,
       })),
       email_templates: dirtyTemplates.map((t) => ({
         server_id: t.id,
@@ -618,11 +721,13 @@ export async function runFullSync(
   const snap = snapshotRes.data;
   let totalApplied = Number(snap.applied ?? 0);
 
-  // Also clear dirty flags on matched synced items cleanly before merging
   const clearedLocal: WorkspaceStoreData = {
     ...data,
-    projects: data.projects.map((p) => (p.id ? { ...p, dirty: false } : { ...p, dirty: false })).filter((p) => Boolean(p.id)),
+    projects: data.projects.map((p) => ({ ...p, dirty: false })).filter((p) => Boolean(p.id)),
     payments: data.payments.map((p) => ({ ...p, dirty: false })).filter((p) => Boolean(p.id)),
+    payBoxServices: Array.isArray(snap.paybox_services)
+      ? data.payBoxServices.map((s) => ({ ...s, dirty: false })).filter((s) => Boolean(s.id))
+      : data.payBoxServices.map((s) => ({ ...s, dirty: false })),
     payBoxSettings: {
       ...data.payBoxSettings,
       ...(snap.paybox_settings ?? {}),
@@ -644,7 +749,6 @@ export async function runFullSync(
   let nextCampaigns = [...data.mailingCampaigns];
   let mailingLaunchNote = '';
 
-  // Auto-launch queued offline mailings when online!
   if (queuedMailings.length > 0) {
     const launchRes = await wpRequest<{
       success?: boolean;
@@ -657,6 +761,8 @@ export async function runFullSync(
         list_id: c.list_id,
         template_id: c.template_id,
         auto_launch: true,
+        send_to_all: true,
+        only_with_email: true,
       })),
     });
 
@@ -667,18 +773,26 @@ export async function runFullSync(
       if (Array.isArray(launchRes.data.campaigns)) {
         nextCampaigns = mergeCampaigns(launchRes.data.campaigns, nextCampaigns);
       }
+      // Pull fresh progress snapshot immediately after launching
+      const progRes = await wpRequest<{ campaigns?: Array<Record<string, unknown>> }>(
+        creds,
+        '/wp-json/uapm/v1/mailings/progress',
+        'GET',
+      );
+      if (progRes.ok && progRes.data && Array.isArray(progRes.data.campaigns)) {
+        nextCampaigns = mergeCampaigns(progRes.data.campaigns, nextCampaigns);
+      }
     } else if (launchRes.status === 404) {
       nextCampaigns = nextCampaigns.map((c) =>
         queuedMailings.some((q) => q.localId === c.localId)
           ? {
               ...c,
               status: 'failed',
-              error_message:
-                'На сервері ще не додано REST-маршрут /uapm/v1/mailings/launch (див. інструкцію для плагіна).',
+              error_message: 'На сервері не знайдено /uapm/v1/mailings/launch.',
             }
           : c,
       );
-      mailingLaunchNote = ' · Розсилки очікують оновлення REST у плагіні (/mailings/launch)';
+      mailingLaunchNote = ' · Розсилки очікують REST /mailings/launch у плагіні';
     } else {
       nextCampaigns = nextCampaigns.map((c) =>
         queuedMailings.some((q) => q.localId === c.localId)
@@ -694,15 +808,21 @@ export async function runFullSync(
   }
 
   const nowIso = new Date().toISOString();
+  const mergedCampaigns =
+    queuedMailings.length > 0 && nextCampaigns.some((c) => c.status === 'running')
+      ? nextCampaigns
+      : mergeCampaigns(snap.mailing_campaigns, nextCampaigns);
+
   const updatedData: WorkspaceStoreData = {
     ...clearedLocal,
     projects: mergeProjects(snap.projects, clearedLocal.projects),
     payments: mergePayments(snap.payments, clearedLocal.payments),
+    payBoxServices: mergePayBoxServices(snap.paybox_services, clearedLocal.payBoxServices),
     advertising: mergeAds(snap.advertising, clearedLocal.advertising),
     tasks: mergeTasks(snap.tasks, clearedLocal.tasks),
     contactLists: mergeContactLists(snap.contact_lists, data.contactLists),
     emailTemplates: mergeTemplates(snap.email_templates, clearedLocal.emailTemplates),
-    mailingCampaigns: mergeCampaigns(snap.mailing_campaigns, nextCampaigns),
+    mailingCampaigns: mergedCampaigns,
     syncState: {
       lastSyncAt: nowIso,
       lastSyncSuccess: true,
@@ -737,16 +857,4 @@ export async function pollMailingProgress(
     return null;
   }
   return mergeCampaigns(res.data.campaigns, localCampaigns);
-}
-
-
-/** Register an authenticated Android device for UA Project Manager push alerts. */
-export async function registerPushDevice(creds: WpCredentials, token: string): Promise<boolean> {
-  const response = await wpRequest<{ success?: boolean; registered?: boolean }>(
-    creds,
-    '/wp-json/uapm/v1/push/register',
-    'POST',
-    { token, platform: 'android' },
-  );
-  return response.ok && Boolean(response.data?.registered);
 }

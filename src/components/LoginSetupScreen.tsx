@@ -235,6 +235,13 @@ export function LoginSetupScreen({
       <footer className="mx-auto w-full max-w-4xl space-y-4 text-center">
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <a
+            href="https://github.com/portallcomua/ua-project-manager-pwa/releases/download/apk-latest/UA-Project-Manager.apk"
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors cursor-pointer min-h-[44px]"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>Скачати Android (.apk)</span>
+          </a>
+          <a
             href="/api/download-pwa-site"
             download="uapm-pwa-site.zip"
             className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 transition-colors cursor-pointer min-h-[44px]"

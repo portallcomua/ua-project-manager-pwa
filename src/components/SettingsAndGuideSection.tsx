@@ -53,15 +53,14 @@ add_filter('rest_pre_serve_request', function ($served, $result, $request, $serv
 
 const SNIPPET_SNAPSHOT_SYNC = `// includes/class-uapm-rest-api.php — розширити mobile_snapshot() та mobile_sync_post():
 // 1) У mobile_snapshot() додати:
-// - $contact_lists з таблиці {$wpdb->prefix}cmsfc_lists (id, name, domain, emails_found, status, updated_at)
-// - $mailing_campaigns з {$wpdb->prefix}cmsfc_campaigns JOIN lists & templates + підрахунок total з {$wpdb->prefix}cmsfc_recipients
+// - projects[]: all_projects_url, show_all_projects_link, project_banner_html, project_banner_visible
+// - paybox_services[] з UPB_Services::all() (id, slug, name, enabled, price, currency, term_days, description, freemius_enabled, freemius_product_id, freemius_plan_id, whitelist_emails, whitelist_domains)
+// - $contact_lists з таблиці {$wpdb->prefix}cmsfc_lists, $mailing_campaigns з {$wpdb->prefix}cmsfc_campaigns
 // - об'єднати {$wpdb->prefix}uapm_payments і {$wpdb->prefix}upb_licenses (method = 'freemius') у payments[]
-// - додати paybox_settings з get_option('upb_services', []) (freemius_enabled, konvert_enabled, konvert_default_url, konvert_payee, default_currency)
 // 2) У mobile_sync_post() додати оновлення:
-// - projects: price, support_email, wporg_url
-// - tasks: priority, due_date, deleted_at (м'яке видалення/завершення)
-// - advertising: banner_html, currency, start_date, end_date, advertiser_email
-// - payments & paybox_settings: оновлення статусів активації та upb_services`;
+// - projects: price, support_email, wporg_url, all_projects_url, show_all_projects_link, project_banner_html, project_banner_visible
+// - paybox_services: збереження послуг PayBox (основні дані, Freemius та білий список)
+// - tasks: priority, due_date, deleted_at (м'яке видалення/завершення)`;
 
 const SNIPPET_MAILINGS_REST = `// includes/class-uapm-rest-api.php — зареєструвати маршрути у register_routes():
 register_rest_route('uapm/v1', '/mailings/launch', [
@@ -208,10 +207,22 @@ export function SettingsAndGuideSection({
     data.credentials?.autoLaunchMailings ?? true,
   );
   const [showPassword, setShowPassword] = useState(false);
+  const [copiedPass, setCopiedPass] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+
+  const handleCopyPassword = async () => {
+    if (!appPassword) return;
+    try {
+      await navigator.clipboard.writeText(appPassword);
+      setCopiedPass(true);
+      window.setTimeout(() => setCopiedPass(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   const [smsDraft, setSmsDraft] = useState<SmsAlertSettings>(data.smsSettings);
   const [newPhoneInput, setNewPhoneInput] = useState('');
@@ -391,16 +402,31 @@ export function SettingsAndGuideSection({
                 type={showPassword ? 'text' : 'password'}
                 value={appPassword}
                 onChange={(e) => setAppPassword(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-3.5 pr-11 text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
+                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-3.5 pr-20 text-base sm:text-sm font-mono text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Приховати пароль' : 'Показати пароль'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPassword()}
+                  aria-label="Скопіювати пароль"
+                  title="Скопіювати пароль"
+                  className="rounded-lg p-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {copiedPass ? (
+                    <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Приховати пароль' : 'Показати пароль'}
+                  className="rounded-lg p-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -617,27 +643,15 @@ export function SettingsAndGuideSection({
           )}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 cursor-pointer min-h-[48px]">
-            <input
-              type="checkbox"
-              checked={smsDraft.notifyFreemius}
-              onChange={(e) => setSmsDraft((p) => ({ ...p, notifyFreemius: e.target.checked }))}
-              className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
-            />
-            <span>Сповіщати про оплати Freemius</span>
-          </label>
-
-          <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 cursor-pointer min-h-[48px]">
-            <input
-              type="checkbox"
-              checked={smsDraft.notifyKonvert}
-              onChange={(e) => setSmsDraft((p) => ({ ...p, notifyKonvert: e.target.checked }))}
-              className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
-            />
-            <span>Сповіщати про оплати Приват Конверт</span>
-          </label>
-        </div>
+        <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 cursor-pointer min-h-[48px]">
+          <input
+            type="checkbox"
+            checked={smsDraft.notifyFreemius}
+            onChange={(e) => setSmsDraft((p) => ({ ...p, notifyFreemius: e.target.checked }))}
+            className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+          />
+          <span>Сповіщати про нові оплати PayBox / Freemius</span>
+        </label>
 
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600">
           Секретний <strong>API-токен</strong> від TurboSMS / SMS-Fly з міркувань безпеки вводиться один раз безпосередньо на сервері в WordPress (<code className="font-mono">wp-admin</code> або <code className="font-mono">wp-config.php</code>) — номери й параметри ви можете змінювати прямо звідси, навіть офлайн.
@@ -686,6 +700,13 @@ export function SettingsAndGuideSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <a
+              href="https://github.com/portallcomua/ua-project-manager-pwa/releases/download/apk-latest/UA-Project-Manager.apk"
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 transition-colors cursor-pointer min-h-[44px]"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>Скачати Android (.apk)</span>
+            </a>
             <a
               href="/api/download-pwa-site"
               download="uapm-pwa-site.zip"

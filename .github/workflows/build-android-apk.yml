@@ -35,60 +35,34 @@ jobs:
           npm run build
           rm -rf dist/downloads dist/assets/aistudio
 
+      - name: Cache Android debug keystore (keeps signing key identical across updates)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: uapm-android-debug-keystore-v1
+
       - name: Configure Capacitor Android wrapper
-        env:
-          FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
-          node -e 'const fs = require("fs"); fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager", webDir: "dist", server: { androidScheme: "https" }, plugins: { CapacitorHttp: { enabled: true }, PushNotifications: { presentationOptions: ["badge", "sound", "alert"] } } }, null, 2));'
+          npm install --no-save --legacy-peer-deps @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
+          node -e 'const fs = require("fs"); fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager", webDir: "dist", server: { androidScheme: "https" }, plugins: { CapacitorHttp: { enabled: true } } }, null, 2));'
           npx cap add android
-          npx cap sync android
-          if [ -z "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "::error::Add FIREBASE_GOOGLE_SERVICES_JSON_BASE64 from the Firebase Android app configuration before building push-enabled APK."
-            exit 1
-          fi
-          echo "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
-          grep -q "com.google.gms:google-services" android/build.gradle || sed -i "/com.android.tools.build:gradle/a\\        classpath 'com.google.gms:google-services:4.4.2'" android/build.gradle
-          grep -q "com.google.gms.google-services" android/app/build.gradle || echo "apply plugin: 'com.google.gms.google-services'" >> android/app/build.gradle
+          npx cap copy android
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            const vCode = 10 + Number(process.env.GITHUB_RUN_NUMBER || 1);
+            const vName = "1.1." + (process.env.GITHUB_RUN_NUMBER || 1);
+            g = g.replace(/versionCode\s+\d+/, "versionCode " + vCode).replace(/versionName\s+"[^"]+"/, "versionName \"" + vName + "\"");
+            fs.writeFileSync(p, g);
+          '
 
-      - name: Configure permanent Android signing
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
-            echo "::error::Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD repository secrets before building a distributable APK."
-            exit 1
-          fi
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/uapm-release.jks"
-          cat >> android/app/build.gradle <<'EOF'
-
-          android {
-              signingConfigs {
-                  release {
-                      storeFile file(System.getenv("RUNNER_TEMP") + "/uapm-release.jks")
-                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
-                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-                  }
-              }
-              buildTypes {
-                  release {
-                      signingConfig signingConfigs.release
-                      minifyEnabled false
-                  }
-              }
-          }
-          EOF
-
-      - name: Build signed Android APK
+      - name: Build Android APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ../UA-Project-Manager.apk
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../UA-Project-Manager.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

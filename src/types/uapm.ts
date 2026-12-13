@@ -1,11 +1,5 @@
-export type SectionId =
-  | 'home'
-  | 'projects'
-  | 'payments'
-  | 'advertising'
-  | 'tasks'
-  | 'mailings'
-  | 'settings';
+export type AccordionSectionId = 'projects' | 'payments' | 'mailings' | 'tasks';
+export type ViewMode = 'workspace' | 'settings';
 
 export interface WpCredentials {
   siteUrl: string;
@@ -29,6 +23,10 @@ export interface ProjectItem {
   wporg_url: string;
   price: string;
   support_email: string;
+  all_projects_url: string;
+  show_all_projects_link: boolean;
+  project_banner_html: string;
+  project_banner_visible: boolean;
   updated_at: string;
   dirty?: boolean;
 }
@@ -53,6 +51,25 @@ export interface PaymentItem {
   activation_status: PaymentActivationState;
   environment?: 'production' | 'sandbox';
   notes?: string;
+  updated_at: string;
+  dirty?: boolean;
+}
+
+export interface PayBoxServiceItem {
+  localId: string;
+  id?: number;
+  slug: string;
+  name: string;
+  enabled: boolean;
+  price: string;
+  currency: 'UAH' | 'USD' | 'EUR';
+  term_days: string;
+  description: string;
+  freemius_enabled: boolean;
+  freemius_product_id: string;
+  freemius_plan_id: string;
+  whitelist_emails: string;
+  whitelist_domains: string;
   updated_at: string;
   dirty?: boolean;
 }
@@ -180,6 +197,7 @@ export interface WorkspaceStoreData {
   offlineModeAccepted: boolean;
   projects: ProjectItem[];
   payments: PaymentItem[];
+  payBoxServices: PayBoxServiceItem[];
   payBoxSettings: PayBoxSettings;
   smsSettings: SmsAlertSettings;
   advertising: AdItem[];

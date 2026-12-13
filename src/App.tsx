@@ -1,26 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   FolderKanban,
-  Home,
   ListTodo,
-  Megaphone,
   RefreshCw,
   Send,
   Settings,
   Wifi,
   WifiOff,
+  XCircle,
 } from 'lucide-react';
 import type {
-  AdItem,
-  EmailTemplateItem,
+  AccordionSectionId,
   MailingCampaignItem,
-  PayBoxSettings,
+  PayBoxServiceItem,
   PaymentItem,
   ProjectItem,
-  SectionId,
   SmsAlertSettings,
   TaskItem,
+  ViewMode,
   WpCredentials,
   WorkspaceStoreData,
 } from './types/uapm';
@@ -34,39 +36,14 @@ import { checkServerReachable, pollMailingProgress, runFullSync } from './lib/wp
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { LoginSetupScreen } from './components/LoginSetupScreen';
-import { HomeDashboard } from './components/HomeDashboard';
 import { ProjectsSection } from './components/sections/ProjectsSection';
 import { PaymentsSection } from './components/sections/PaymentsSection';
-import { AdvertisingSection } from './components/sections/AdvertisingSection';
-import { TasksSection } from './components/sections/TasksSection';
 import { MailingsSection } from './components/sections/MailingsSection';
+import { TasksSection } from './components/sections/TasksSection';
 import { SettingsAndGuideSection } from './components/SettingsAndGuideSection';
 
-const SECTION_META: Array<{
-  id: SectionId;
-  label: string;
-  shortLabel: string;
-  icon: typeof Home;
-}> = [
-  { id: 'home', label: 'Головна', shortLabel: 'Головна', icon: Home },
-  { id: 'projects', label: 'Проєкти', shortLabel: 'Проєкти', icon: FolderKanban },
-  { id: 'payments', label: 'Оплати', shortLabel: 'Оплати', icon: CreditCard },
-  { id: 'advertising', label: 'Реклама', shortLabel: 'Реклама', icon: Megaphone },
-  { id: 'tasks', label: 'Задачі', shortLabel: 'Задачі', icon: ListTodo },
-  { id: 'mailings', label: 'Розсилка', shortLabel: 'Розсилка', icon: Send },
-  { id: 'settings', label: 'Підключення та гайд', shortLabel: 'Гайд', icon: Settings },
-];
-
-const MOBILE_PRIMARY_TABS: SectionId[] = [
-  'projects',
-  'payments',
-  'advertising',
-  'tasks',
-  'mailings',
-];
-
-function formatShortTime(iso: string | null): string {
-  if (!iso) return 'не було';
+function formatSyncDateTime(iso: string | null): string {
+  if (!iso) return 'ще не було';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat('uk-UA', {
@@ -80,12 +57,14 @@ function formatShortTime(iso: string | null): string {
 export function App() {
   const isOnline = useOnlineStatus();
   const [hydrated, setHydrated] = useState(false);
-  const [section, setSection] = useState<SectionId>('home');
+  const [view, setView] = useState<ViewMode>('workspace');
+  const [openAccordion, setOpenAccordion] = useState<AccordionSectionId | null>(null);
   const [data, setData] = useState<WorkspaceStoreData>(INITIAL_WORKSPACE_DATA);
 
   const dataRef = useRef<WorkspaceStoreData>(INITIAL_WORKSPACE_DATA);
   const syncLockRef = useRef(false);
   const prevOnlineRef = useRef(isOnline);
+  const autoSyncTimerRef = useRef<number | null>(null);
 
   const commitData = useCallback(
     (updater: WorkspaceStoreData | ((prev: WorkspaceStoreData) => WorkspaceStoreData)) => {
@@ -124,7 +103,26 @@ export function App() {
     [commitData],
   );
 
-  // Initial load from IndexedDB / localStorage mirror
+  const scheduleAutoSync = useCallback(() => {
+    if (autoSyncTimerRef.current !== null) {
+      window.clearTimeout(autoSyncTimerRef.current);
+    }
+    autoSyncTimerRef.current = window.setTimeout(() => {
+      autoSyncTimerRef.current = null;
+      const current = dataRef.current;
+      if (
+        current.credentials &&
+        current.credentials.autoSync &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        !syncLockRef.current
+      ) {
+        void performSync('auto');
+      }
+    }, 1500);
+  }, [performSync]);
+
+  // Initial load from IndexedDB / localStorage mirror (keeps saved password across updates)
   useEffect(() => {
     let active = true;
     void loadWorkspaceData().then((loaded) => {
@@ -139,29 +137,13 @@ export function App() {
     });
     return () => {
       active = false;
+      if (autoSyncTimerRef.current !== null) {
+        window.clearTimeout(autoSyncTimerRef.current);
+      }
     };
   }, [performSync]);
 
-  // Register Android FCM notifications after the saved WordPress connection is ready.
-  useEffect(() => {
-    const credentials = data.credentials;
-    if (!hydrated || !credentials) return;
-    let active = true;
-    let stop: (() => void) | undefined;
-    void import('./lib/pushNotifications').then(async ({ registerNativePush }) => {
-      const cleanup = await registerNativePush(credentials);
-      if (active) stop = cleanup;
-      else cleanup();
-    }).catch((error) => {
-      console.warn('UA Project Manager push setup failed', error);
-    });
-    return () => {
-      active = false;
-      stop?.();
-    };
-  }, [hydrated, data.credentials?.siteUrl, data.credentials?.username, data.credentials?.appPassword]);
-
-  // Trigger automatic sync immediately when internet returns
+  // Auto-sync immediately when internet returns
   useEffect(() => {
     const wasOffline = !prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
@@ -175,7 +157,7 @@ export function App() {
     }
   }, [isOnline, hydrated, performSync]);
 
-  // Background heartbeat: detect restored reachability / return from sleep and sync pending offline items
+  // Background heartbeat: detect restored reachability / return from sleep and sync pending offline edits
   useEffect(() => {
     if (!hydrated) return;
 
@@ -239,21 +221,6 @@ export function App() {
 
   const pendingCount = useMemo(() => countPendingChanges(data), [data]);
 
-  const pendingBySection = useMemo<Record<SectionId, number>>(
-    () => ({
-      home: pendingCount,
-      projects: data.projects.filter((p) => p.dirty).length,
-      payments: data.payments.filter((p) => p.dirty).length + (data.payBoxSettings.dirty ? 1 : 0),
-      advertising: data.advertising.filter((a) => a.dirty).length,
-      tasks: data.tasks.filter((t) => t.dirty).length,
-      mailings: data.mailingCampaigns.filter(
-        (c) => c.dirty || (c.status === 'queued_offline' && c.auto_launch),
-      ).length,
-      settings: data.smsSettings.dirty ? 1 : 0,
-    }),
-    [data, pendingCount],
-  );
-
   // Handlers for offline/online mutations
   const handleLoginAndSync = async (creds: WpCredentials) => {
     const next: WorkspaceStoreData = {
@@ -283,6 +250,18 @@ export function App() {
         : [project, ...prev.projects];
       return { ...prev, projects: nextProjects };
     });
+    scheduleAutoSync();
+  };
+
+  const handleSavePayBoxService = (service: PayBoxServiceItem) => {
+    commitData((prev) => {
+      const exists = prev.payBoxServices.some((s) => s.localId === service.localId);
+      const nextServices = exists
+        ? prev.payBoxServices.map((s) => (s.localId === service.localId ? service : s))
+        : [service, ...prev.payBoxServices];
+      return { ...prev, payBoxServices: nextServices };
+    });
+    scheduleAutoSync();
   };
 
   const handleSavePayment = (payment: PaymentItem) => {
@@ -293,30 +272,7 @@ export function App() {
         : [payment, ...prev.payments];
       return { ...prev, payments: nextPayments };
     });
-  };
-
-  const handleSavePayBoxSettings = (settings: PayBoxSettings) => {
-    commitData((prev) => ({
-      ...prev,
-      payBoxSettings: settings,
-    }));
-  };
-
-  const handleSaveSmsSettings = (smsSettings: SmsAlertSettings) => {
-    commitData((prev) => ({
-      ...prev,
-      smsSettings,
-    }));
-  };
-
-  const handleSaveAd = (ad: AdItem) => {
-    commitData((prev) => {
-      const exists = prev.advertising.some((a) => a.localId === ad.localId);
-      const nextAds = exists
-        ? prev.advertising.map((a) => (a.localId === ad.localId ? ad : a))
-        : [ad, ...prev.advertising];
-      return { ...prev, advertising: nextAds };
-    });
+    scheduleAutoSync();
   };
 
   const handleSaveTask = (task: TaskItem) => {
@@ -330,6 +286,7 @@ export function App() {
         tasks: nextTasks.filter((t) => !t.deleted_at || t.dirty),
       };
     });
+    scheduleAutoSync();
   };
 
   const handleQueueMailing = (campaign: MailingCampaignItem) => {
@@ -344,14 +301,12 @@ export function App() {
     }
   };
 
-  const handleSaveTemplate = (template: EmailTemplateItem) => {
-    commitData((prev) => {
-      const exists = prev.emailTemplates.some((t) => t.localId === template.localId);
-      const nextTemplates = exists
-        ? prev.emailTemplates.map((t) => (t.localId === template.localId ? template : t))
-        : [template, ...prev.emailTemplates];
-      return { ...prev, emailTemplates: nextTemplates };
-    });
+  const handleSaveSmsSettings = (smsSettings: SmsAlertSettings) => {
+    commitData((prev) => ({
+      ...prev,
+      smsSettings,
+    }));
+    scheduleAutoSync();
   };
 
   const handleToggleAutoSync = (enabled: boolean) => {
@@ -378,13 +333,18 @@ export function App() {
   const handleResetWorkspace = async () => {
     const fresh = structuredClone(INITIAL_WORKSPACE_DATA);
     commitData(fresh);
-    setSection('home');
+    setView('workspace');
+    setOpenAccordion(null);
+  };
+
+  const toggleMainAccordion = (id: AccordionSectionId) => {
+    setOpenAccordion((prev) => (prev === id ? null : id));
   };
 
   if (!hydrated) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600 text-sm">
-        Завантаження локальної бази даних…
+        Завантаження локальної бази…
       </div>
     );
   }
@@ -400,244 +360,329 @@ export function App() {
     );
   }
 
-  const currentSectionTitle =
-    SECTION_META.find((item) => item.id === section)?.label || 'UA Project Manager';
+  const freemiusCount = data.payments.filter((p) => p.method !== 'konvert').length;
+  const openTasksCount = data.tasks.filter((t) => !t.deleted_at && t.status !== 'completed').length;
+  const activeMailingsCount = data.mailingCampaigns.filter(
+    (c) => c.status === 'running' || c.status === 'queued',
+  ).length;
+
+  const projectsDirty = data.projects.filter((p) => p.dirty).length;
+  const paymentsDirty =
+    data.payBoxServices.filter((s) => s.dirty).length +
+    data.payments.filter((p) => p.dirty).length;
+  const mailingsDirty = data.mailingCampaigns.filter(
+    (c) => c.dirty || (c.status === 'queued_offline' && c.auto_launch),
+  ).length;
+  const tasksDirty = data.tasks.filter((t) => t.dirty).length;
+
+  const ACCORDIONS: Array<{
+    id: AccordionSectionId;
+    title: string;
+    subtitle: string;
+    dirtyCount: number;
+    icon: typeof FolderKanban;
+  }> = [
+    {
+      id: 'projects',
+      title: 'Проєкти',
+      subtitle: `${data.projects.length} у базі`,
+      dirtyCount: projectsDirty,
+      icon: FolderKanban,
+    },
+    {
+      id: 'payments',
+      title: 'Оплати',
+      subtitle: `Послуги: ${data.payBoxServices.length} · Freemius: ${freemiusCount}`,
+      dirtyCount: paymentsDirty,
+      icon: CreditCard,
+    },
+    {
+      id: 'mailings',
+      title: 'Розсилки',
+      subtitle:
+        activeMailingsCount > 0
+          ? `Списків: ${data.contactLists.length} · активних: ${activeMailingsCount}`
+          : `Списків: ${data.contactLists.length}`,
+      dirtyCount: mailingsDirty,
+      icon: Send,
+    },
+    {
+      id: 'tasks',
+      title: 'Завдання',
+      subtitle: `Активних: ${openTasksCount} із ${data.tasks.filter((t) => !t.deleted_at).length}`,
+      dirtyCount: tasksDirty,
+      icon: ListTodo,
+    },
+  ];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-200 bg-white">
-        <div className="flex h-16 items-center gap-3 border-b border-slate-200 px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white font-bold text-xs tracking-wider shrink-0">
-            UA
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-bold text-slate-900">UA Project Manager</div>
-            <div className="truncate text-xs text-slate-500">Offline Companion</div>
-          </div>
-        </div>
-
-        <nav className="flex-1 space-y-1 p-3 overflow-y-auto" aria-label="Основна навігація">
-          {SECTION_META.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            const count = pendingBySection[item.id] ?? 0;
-            return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      {/* Compact Sticky Mobile Header (<= 56px) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2 px-3.5 sm:px-5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {view === 'settings' ? (
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setSection(item.id)}
-                className={`w-full flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer min-h-[44px] ${
-                  active
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                }`}
+                onClick={() => setView('workspace')}
+                className="inline-flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-sm font-bold text-slate-900 hover:bg-slate-100 cursor-pointer min-h-[40px]"
               >
-                <span className="flex items-center gap-3 min-w-0">
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {count > 0 && item.id !== 'home' && (
-                  <span
-                    className={`font-mono text-xs tabular-nums ${
-                      active ? 'text-amber-300' : 'text-amber-700 font-semibold'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Назад</span>
               </button>
-            );
-          })}
-        </nav>
-
-        <div className="border-t border-slate-200 p-4 text-xs text-slate-500 space-y-1">
-          <div className="flex items-center gap-1.5 font-medium text-slate-700">
-            <span
-              className={`h-2 w-2 rounded-full ${isOnline ? 'bg-emerald-600' : 'bg-amber-500'}`}
-              aria-hidden="true"
-            />
-            <span>{isOnline ? 'Онлайн' : 'Офлайн-режим'}</span>
-          </div>
-          <div className="truncate font-mono text-[11px]">
-            {data.credentials?.siteUrl || 'Не підключено'}
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Column */}
-      <div className="flex-1 flex flex-col md:pl-64 min-w-0">
-        {/* Top Bar (Desktop + Mobile compact header) */}
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-          <div className="mx-auto flex h-14 md:h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-            {/* Left zone */}
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setSection('home')}
-                className="md:hidden inline-flex items-center gap-2 rounded-lg px-1 py-1 text-left cursor-pointer min-h-[40px]"
-              >
+            ) : (
+              <div className="flex items-center gap-2 min-w-0">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">
                   UA
                 </span>
-                <span className="truncate text-sm font-bold text-slate-900">
-                  {section === 'home' ? 'Project Manager' : currentSectionTitle}
-                </span>
-              </button>
-
-              <div className="hidden md:block text-sm font-semibold text-slate-700 truncate">
-                {currentSectionTitle}
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-900 leading-tight">
+                    Project Manager
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        isOnline ? 'bg-emerald-600' : 'bg-amber-500'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{isOnline ? 'Онлайн' : 'Офлайн'}</span>
+                  </div>
+                </div>
               </div>
-            </div>
-
-            {/* Center/Right status & actions */}
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-              <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                {isOnline ? (
-                  <Wifi className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                ) : (
-                  <WifiOff className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                )}
-                <span>Синхр.: {formatShortTime(data.syncState.lastSyncAt)}</span>
-                {pendingCount > 0 && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-amber-700">у черзі {pendingCount}</span>
-                  </>
-                )}
-              </div>
-
-              <div className="hidden sm:block">
-                <PWAInstallButton />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSection('settings')}
-                aria-label="Підключення та інструкція"
-                className={`md:hidden inline-flex h-10 w-10 items-center justify-center rounded-lg border cursor-pointer ${
-                  section === 'settings'
-                    ? 'border-slate-900 bg-slate-900 text-white'
-                    : 'border-slate-200 bg-white text-slate-700'
-                }`}
-              >
-                <Settings className="h-4 w-4" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void performSync('manual')}
-                disabled={data.syncState.isSyncing}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 transition-colors cursor-pointer min-h-[40px] whitespace-nowrap"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${data.syncState.isSyncing ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span className="hidden sm:inline">
-                  {data.syncState.isSyncing ? 'Синхронізація…' : 'Синхронізувати'}
-                </span>
-                {pendingCount > 0 && (
-                  <span className="font-mono tabular-nums">({pendingCount})</span>
-                )}
-              </button>
-            </div>
+            )}
           </div>
-        </header>
 
-        {/* Main Content Viewport */}
-        <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-5 pb-24 sm:px-6 md:py-8 md:pb-12">
-          {section === 'home' && (
-            <HomeDashboard
-              data={data}
-              isOnline={isOnline}
-              onNavigate={setSection}
-              onSyncNow={() => void performSync('manual')}
-              onToggleAutoSync={handleToggleAutoSync}
-            />
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden sm:block">
+              <PWAInstallButton />
+            </div>
 
-          {section === 'projects' && (
-            <ProjectsSection projects={data.projects} onSaveProject={handleSaveProject} />
-          )}
+            <button
+              type="button"
+              onClick={() => void performSync('manual')}
+              disabled={data.syncState.isSyncing}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer min-h-[40px] whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${data.syncState.isSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{data.syncState.isSyncing ? 'Обмін…' : 'Синхр.'}</span>
+              {pendingCount > 0 && (
+                <span className="font-mono tabular-nums">({pendingCount})</span>
+              )}
+            </button>
 
-          {section === 'payments' && (
-            <PaymentsSection
-              payments={data.payments}
-              projects={data.projects}
-              payBoxSettings={data.payBoxSettings}
-              onSavePayment={handleSavePayment}
-              onSaveSettings={handleSavePayBoxSettings}
-            />
-          )}
+            <button
+              type="button"
+              onClick={() => setView((v) => (v === 'settings' ? 'workspace' : 'settings'))}
+              aria-label="Підключення та налаштування"
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border cursor-pointer ${
+                view === 'settings'
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Settings className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </header>
 
-          {section === 'advertising' && (
-            <AdvertisingSection ads={data.advertising} onSaveAd={handleSaveAd} />
-          )}
-
-          {section === 'tasks' && (
-            <TasksSection
-              tasks={data.tasks}
-              projects={data.projects}
-              onSaveTask={handleSaveTask}
-            />
-          )}
-
-          {section === 'mailings' && (
-            <MailingsSection
-              lists={data.contactLists}
-              templates={data.emailTemplates}
-              campaigns={data.mailingCampaigns}
-              isOnline={isOnline}
-              onQueueMailing={handleQueueMailing}
-              onSaveTemplate={handleSaveTemplate}
-              onRefreshProgress={() => void refreshMailingProgressNow()}
-            />
-          )}
-
-          {section === 'settings' && (
-            <SettingsAndGuideSection
-              data={data}
-              isOnline={isOnline}
-              onUpdateCredentials={handleUpdateCredentials}
-              onSaveSmsSettings={handleSaveSmsSettings}
-              onSyncNow={() => void performSync('manual')}
-              onResetWorkspace={handleResetWorkspace}
-            />
-          )}
-        </main>
-
-        {/* Mobile Bottom Thumb Navigation (5 core sections) */}
-        <nav
-          className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)]"
-          aria-label="Мобільна навігація"
-        >
-          <div className="grid grid-cols-5 h-16">
-            {MOBILE_PRIMARY_TABS.map((id) => {
-              const meta = SECTION_META.find((m) => m.id === id)!;
-              const Icon = meta.icon;
-              const active = section === id;
-              const count = pendingBySection[id] ?? 0;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setSection(id)}
-                  className={`relative flex flex-col items-center justify-center gap-1 min-h-[48px] text-[11px] font-medium transition-colors cursor-pointer ${
-                    active ? 'text-blue-700 font-semibold' : 'text-slate-600'
-                  }`}
-                >
-                  <Icon className="h-5 w-5" aria-hidden="true" />
-                  <span className="truncate max-w-full px-1">{meta.shortLabel}</span>
-                  {count > 0 && (
-                    <span className="absolute top-1.5 right-3 h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+      {/* Main Single-Column Mobile-First Viewport */}
+      <main className="flex-1 mx-auto w-full max-w-2xl px-3.5 py-4 pb-10 sm:px-5 space-y-4">
+        {view === 'settings' ? (
+          <SettingsAndGuideSection
+            data={data}
+            isOnline={isOnline}
+            onUpdateCredentials={handleUpdateCredentials}
+            onSaveSmsSettings={handleSaveSmsSettings}
+            onSyncNow={() => void performSync('manual')}
+            onResetWorkspace={handleResetWorkspace}
+          />
+        ) : (
+          <>
+            {/* Compact Sync Status Strip */}
+            <section
+              aria-label="Стан синхронізації"
+              className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  {data.syncState.lastSyncSuccess === true ? (
+                    <CheckCircle2
+                      className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : data.syncState.lastSyncSuccess === false ? (
+                    <XCircle
+                      className="h-4 w-4 text-rose-600 mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : isOnline ? (
+                    <Wifi
+                      className="h-4 w-4 text-blue-700 mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <WifiOff
+                      className="h-4 w-4 text-amber-600 mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
                   )}
+
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-semibold text-slate-900">
+                      {data.syncState.isSyncing
+                        ? 'Виконується обмін даними із сайтом…'
+                        : data.syncState.lastSyncMessage}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 tabular-nums">
+                      <span>Обмін: {formatSyncDateTime(data.syncState.lastSyncAt)}</span>
+                      {pendingCount > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-amber-700">
+                            у черзі офлайн: {pendingCount}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {data.credentials && (
+                  <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-600 cursor-pointer shrink-0 min-h-[32px]">
+                    <input
+                      type="checkbox"
+                      checked={data.credentials.autoSync}
+                      onChange={(e) => handleToggleAutoSync(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                    />
+                    <span>Автообмін</span>
+                  </label>
+                )}
+              </div>
+
+              {!data.credentials && (
+                <button
+                  type="button"
+                  onClick={() => setView('settings')}
+                  className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                >
+                  Підключити сайт WordPress у налаштуваннях →
                 </button>
-              );
-            })}
-          </div>
-        </nav>
-      </div>
+              )}
+            </section>
+
+            {/* 4 Vertical Accordion Sections: Проєкти, Оплати, Розсилки, Завдання */}
+            <div className="space-y-3">
+              {ACCORDIONS.map((item) => {
+                const Icon = item.icon;
+                const isOpen = openAccordion === item.id;
+
+                return (
+                  <section
+                    key={item.id}
+                    className={`overflow-hidden rounded-2xl border bg-white transition-colors ${
+                      isOpen ? 'border-blue-300' : 'border-slate-200'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleMainAccordion(item.id)}
+                      aria-expanded={isOpen}
+                      className={`w-full flex items-center justify-between gap-3 px-4 py-4 text-left transition-colors cursor-pointer min-h-[64px] ${
+                        isOpen ? 'bg-slate-900 text-white' : 'bg-white hover:bg-slate-50 text-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          className={`flex h-10 w-10 items-center justify-center rounded-xl shrink-0 ${
+                            isOpen ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          <Icon className="h-5 w-5" aria-hidden="true" />
+                        </div>
+
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-base font-bold tracking-tight">{item.title}</div>
+                          <div
+                            className={`flex flex-wrap items-center gap-1.5 text-xs tabular-nums ${
+                              isOpen ? 'text-slate-300' : 'text-slate-500'
+                            }`}
+                          >
+                            <span>{item.subtitle}</span>
+                            {item.dirtyCount > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className={`font-semibold ${
+                                    isOpen ? 'text-amber-300' : 'text-amber-700'
+                                  }`}
+                                >
+                                  очікує: {item.dirtyCount}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isOpen ? (
+                        <ChevronUp className="h-5 w-5 shrink-0 text-slate-200" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    {isOpen && (
+                      <div className="border-t border-slate-200 bg-slate-50/50 p-3 sm:p-4">
+                        {item.id === 'projects' && (
+                          <ProjectsSection
+                            projects={data.projects}
+                            onSaveProject={handleSaveProject}
+                          />
+                        )}
+
+                        {item.id === 'payments' && (
+                          <PaymentsSection
+                            services={data.payBoxServices}
+                            payments={data.payments}
+                            projects={data.projects}
+                            onSaveService={handleSavePayBoxService}
+                            onSavePayment={handleSavePayment}
+                          />
+                        )}
+
+                        {item.id === 'mailings' && (
+                          <MailingsSection
+                            lists={data.contactLists}
+                            templates={data.emailTemplates}
+                            campaigns={data.mailingCampaigns}
+                            isOnline={isOnline}
+                            onQueueMailing={handleQueueMailing}
+                            onRefreshProgress={() => void refreshMailingProgressNow()}
+                          />
+                        )}
+
+                        {item.id === 'tasks' && (
+                          <TasksSection
+                            tasks={data.tasks}
+                            projects={data.projects}
+                            onSaveTask={handleSaveTask}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </main>
     </div>
   );
 }

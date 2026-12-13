@@ -1,4 +1,4 @@
-import type { WorkspaceStoreData } from '../types/uapm';
+import type { PayBoxServiceItem, ProjectItem, WorkspaceStoreData } from '../types/uapm';
 
 const DB_NAME = 'uapm_companion_store';
 const DB_VERSION = 1;
@@ -8,7 +8,7 @@ const MIRROR_LS_KEY = 'uapm_companion_workspace_v1';
 
 export const DEFAULT_PAYBOX_SETTINGS = {
   freemius_enabled: true,
-  konvert_enabled: true,
+  konvert_enabled: false,
   konvert_default_url: '',
   konvert_payee: '',
   default_currency: 'UAH' as const,
@@ -22,7 +22,7 @@ export const DEFAULT_SMS_SETTINGS = {
   senderName: '',
   phones: [] as string[],
   notifyFreemius: true,
-  notifyKonvert: true,
+  notifyKonvert: false,
   updated_at: '',
   dirty: false,
 };
@@ -32,6 +32,7 @@ export const INITIAL_WORKSPACE_DATA: WorkspaceStoreData = {
   offlineModeAccepted: false,
   projects: [],
   payments: [],
+  payBoxServices: [],
   payBoxSettings: DEFAULT_PAYBOX_SETTINGS,
   smsSettings: DEFAULT_SMS_SETTINGS,
   advertising: [],
@@ -49,6 +50,50 @@ export const INITIAL_WORKSPACE_DATA: WorkspaceStoreData = {
   },
 };
 
+function normalizeProject(raw: Partial<ProjectItem>): ProjectItem {
+  return {
+    localId: String(raw.localId ?? `loc-proj-${generateUuid()}`),
+    id: raw.id,
+    project_key: String(raw.project_key ?? ''),
+    name: String(raw.name ?? ''),
+    description: String(raw.description ?? ''),
+    project_type: raw.project_type ?? 'plugin',
+    status: raw.status ?? 'active',
+    version: String(raw.version ?? '1.0.0'),
+    website_url: String(raw.website_url ?? ''),
+    wporg_url: String(raw.wporg_url ?? ''),
+    price: String(raw.price ?? ''),
+    support_email: String(raw.support_email ?? ''),
+    all_projects_url: String(raw.all_projects_url ?? ''),
+    show_all_projects_link: Boolean(raw.show_all_projects_link ?? true),
+    project_banner_html: String(raw.project_banner_html ?? ''),
+    project_banner_visible: Boolean(raw.project_banner_visible ?? true),
+    updated_at: String(raw.updated_at ?? ''),
+    dirty: Boolean(raw.dirty),
+  };
+}
+
+function normalizePayBoxService(raw: Partial<PayBoxServiceItem>): PayBoxServiceItem {
+  return {
+    localId: String(raw.localId ?? `loc-svc-${generateUuid()}`),
+    id: raw.id,
+    slug: String(raw.slug ?? ''),
+    name: String(raw.name ?? ''),
+    enabled: Boolean(raw.enabled ?? true),
+    price: String(raw.price ?? '0'),
+    currency: (raw.currency as PayBoxServiceItem['currency']) || 'USD',
+    term_days: String(raw.term_days ?? '365'),
+    description: String(raw.description ?? ''),
+    freemius_enabled: Boolean(raw.freemius_enabled ?? true),
+    freemius_product_id: String(raw.freemius_product_id ?? ''),
+    freemius_plan_id: String(raw.freemius_plan_id ?? ''),
+    whitelist_emails: String(raw.whitelist_emails ?? ''),
+    whitelist_domains: String(raw.whitelist_domains ?? ''),
+    updated_at: String(raw.updated_at ?? ''),
+    dirty: Boolean(raw.dirty),
+  };
+}
+
 function normalizeWorkspaceData(raw: Partial<WorkspaceStoreData> | null | undefined): WorkspaceStoreData {
   if (!raw || typeof raw !== 'object') {
     return structuredClone(INITIAL_WORKSPACE_DATA);
@@ -56,8 +101,11 @@ function normalizeWorkspaceData(raw: Partial<WorkspaceStoreData> | null | undefi
   return {
     credentials: raw.credentials ?? null,
     offlineModeAccepted: Boolean(raw.offlineModeAccepted),
-    projects: Array.isArray(raw.projects) ? raw.projects : [],
+    projects: Array.isArray(raw.projects) ? raw.projects.map(normalizeProject) : [],
     payments: Array.isArray(raw.payments) ? raw.payments : [],
+    payBoxServices: Array.isArray(raw.payBoxServices)
+      ? raw.payBoxServices.map(normalizePayBoxService)
+      : [],
     payBoxSettings: {
       ...DEFAULT_PAYBOX_SETTINGS,
       ...(raw.payBoxSettings ?? {}),
@@ -173,6 +221,7 @@ export function countPendingChanges(data: WorkspaceStoreData): number {
   let count = 0;
   count += data.projects.filter((p) => p.dirty).length;
   count += data.payments.filter((p) => p.dirty).length;
+  count += data.payBoxServices.filter((s) => s.dirty).length;
   if (data.payBoxSettings.dirty) count += 1;
   if (data.smsSettings.dirty) count += 1;
   count += data.advertising.filter((a) => a.dirty).length;

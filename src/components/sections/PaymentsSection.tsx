@@ -1,29 +1,44 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Check, Pencil, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
-import type { PayBoxSettings, PaymentItem, ProjectItem } from '../../types/uapm';
+import { Check, ChevronDown, ChevronUp, Plus, Search } from 'lucide-react';
+import type { PayBoxServiceItem, PaymentItem, ProjectItem } from '../../types/uapm';
 import { generateUuid } from '../../lib/storage';
 
 interface PaymentsSectionProps {
+  services: PayBoxServiceItem[];
   payments: PaymentItem[];
   projects: ProjectItem[];
-  payBoxSettings: PayBoxSettings;
+  onSaveService: (service: PayBoxServiceItem) => void;
   onSavePayment: (payment: PaymentItem) => void;
-  onSaveSettings: (settings: PayBoxSettings) => void;
 }
 
+const EMPTY_SERVICE: Omit<PayBoxServiceItem, 'localId' | 'updated_at'> = {
+  slug: '',
+  name: '',
+  enabled: true,
+  price: '0',
+  currency: 'USD',
+  term_days: '365',
+  description: '',
+  freemius_enabled: true,
+  freemius_product_id: '',
+  freemius_plan_id: '',
+  whitelist_emails: '',
+  whitelist_domains: '',
+};
+
 export function PaymentsSection({
+  services,
   payments,
   projects,
-  payBoxSettings,
+  onSaveService,
   onSavePayment,
-  onSaveSettings,
 }: PaymentsSectionProps) {
-  const [methodFilter, setMethodFilter] = useState<'all' | 'freemius' | 'konvert'>('all');
   const [search, setSearch] = useState('');
-  const [editing, setEditing] = useState<PaymentItem | null>(null);
-  const [isNew, setIsNew] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [draftSettings, setDraftSettings] = useState<PayBoxSettings>(payBoxSettings);
+  const [expandedServiceId, setExpandedServiceId] = useState<string | null>(null);
+  const [creatingService, setCreatingService] = useState(false);
+  const [draft, setDraft] = useState<PayBoxServiceItem | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const [showLicenses, setShowLicenses] = useState(true);
 
   const projectNameById = useMemo(() => {
     const map = new Map<number, string>();
@@ -33,65 +48,87 @@ export function PaymentsSection({
     return map;
   }, [projects]);
 
-  const filtered = useMemo(() => {
+  const filteredServices = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return payments.filter((item) => {
-      if (methodFilter !== 'all' && item.method !== methodFilter) return false;
-      if (!q) return true;
-      return [
-        item.customer_email,
-        item.activation_target,
-        item.project_name || projectNameById.get(item.project_id) || '',
-        item.currency,
-      ]
+    if (!q) return services;
+    return services.filter((s) =>
+      [s.name, s.slug, s.description, s.whitelist_emails, s.whitelist_domains]
         .join(' ')
         .toLowerCase()
-        .includes(q);
-    });
-  }, [payments, methodFilter, search, projectNameById]);
+        .includes(q),
+    );
+  }, [services, search]);
 
-  const totals = useMemo(() => {
-    const freemius = payments.filter((p) => p.method === 'freemius').length;
-    const konvert = payments.filter((p) => p.method === 'konvert').length;
-    const active = payments.filter((p) => p.activation_status === 'active').length;
-    return { freemius, konvert, active };
-  }, [payments]);
+  // Filter out Приват Конверт completely — keep Freemius / standard PayBox licenses only
+  const freemiusPayments = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return payments
+      .filter((p) => p.method !== 'konvert')
+      .filter((p) => {
+        if (!q) return true;
+        return [
+          p.customer_email,
+          p.activation_target,
+          p.project_name || projectNameById.get(p.project_id) || '',
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      });
+  }, [payments, search, projectNameById]);
 
-  const openCreate = () => {
-    setIsNew(true);
-    setEditing({
-      localId: `loc-pay-${generateUuid()}`,
-      project_id: projects[0]?.id ?? 0,
-      method: 'freemius',
-      customer_email: '',
-      activation_target: '',
-      activation_type: 'email',
-      amount: '',
-      received_amount: '',
-      currency: payBoxSettings.default_currency || 'UAH',
-      payment_status: 'paid',
-      activation_status: 'active',
-      environment: 'production',
-      notes: '',
-      updated_at: new Date().toISOString(),
-    });
+  const toggleServiceAccordion = (svc: PayBoxServiceItem) => {
+    setSavedId(null);
+    setCreatingService(false);
+    if (expandedServiceId === svc.localId) {
+      setExpandedServiceId(null);
+      setDraft(null);
+    } else {
+      setExpandedServiceId(svc.localId);
+      setDraft({ ...svc });
+    }
   };
 
-  const handleSaveForm = (e: FormEvent) => {
+  const toggleCreateService = () => {
+    setSavedId(null);
+    if (creatingService) {
+      setCreatingService(false);
+      setDraft(null);
+    } else {
+      setExpandedServiceId(null);
+      setCreatingService(true);
+      setDraft({
+        ...EMPTY_SERVICE,
+        localId: `loc-svc-${generateUuid()}`,
+        updated_at: new Date().toISOString(),
+      });
+    }
+  };
+
+  const handleSaveServiceForm = (e: FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
-    onSavePayment({
-      ...editing,
-      customer_email: editing.customer_email.trim(),
-      activation_target: editing.activation_target.trim() || editing.customer_email.trim(),
-      received_amount: editing.received_amount || editing.amount,
+    if (!draft || !draft.name.trim()) return;
+    const cleanName = draft.name.trim();
+    const saved: PayBoxServiceItem = {
+      ...draft,
+      name: cleanName,
+      slug:
+        draft.slug.trim() ||
+        cleanName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, ''),
       updated_at: new Date().toISOString(),
       dirty: true,
-    });
-    setEditing(null);
+    };
+    onSaveService(saved);
+    setCreatingService(false);
+    setExpandedServiceId(saved.localId);
+    setDraft(saved);
+    setSavedId(saved.localId);
   };
 
-  const toggleActivation = (item: PaymentItem, nextState: 'active' | 'revoked') => {
+  const toggleLicenseState = (item: PaymentItem, nextState: 'active' | 'revoked') => {
     onSavePayment({
       ...item,
       activation_status: nextState,
@@ -101,104 +138,212 @@ export function PaymentsSection({
     });
   };
 
-  const handleSavePaySettings = (e: FormEvent) => {
-    e.preventDefault();
-    onSaveSettings({
-      ...draftSettings,
-      updated_at: new Date().toISOString(),
-      dirty: true,
-    });
-    setShowSettings(false);
-  };
+  const renderServiceForm = (svcDraft: PayBoxServiceItem, isNewForm: boolean) => (
+    <form
+      onSubmit={handleSaveServiceForm}
+      className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-5"
+    >
+      {/* Головні дані послуги PayBox */}
+      <div className="space-y-3">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Головні дані послуги
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-semibold text-slate-700">Назва послуги *</span>
+          <input
+            type="text"
+            required
+            value={svcDraft.name}
+            onChange={(e) => setDraft({ ...svcDraft, name: e.target.value })}
+            placeholder="Наприклад: Voice Add WooCommerce PRO"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+          />
+        </label>
+
+        <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-800 cursor-pointer min-h-[48px]">
+          <input
+            type="checkbox"
+            checked={svcDraft.enabled}
+            onChange={(e) => setDraft({ ...svcDraft, enabled: e.target.checked })}
+            className="h-5 w-5 rounded border-slate-300 text-blue-700"
+          />
+          <span>Послуга активна</span>
+        </label>
+
+        <div className="grid grid-cols-3 gap-2.5">
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Ціна</span>
+            <input
+              type="text"
+              value={svcDraft.price}
+              onChange={(e) => setDraft({ ...svcDraft, price: e.target.value })}
+              placeholder="24"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Валюта</span>
+            <select
+              value={svcDraft.currency}
+              onChange={(e) =>
+                setDraft({
+                  ...svcDraft,
+                  currency: e.target.value as PayBoxServiceItem['currency'],
+                })
+              }
+              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2.5 text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            >
+              <option value="USD">USD</option>
+              <option value="UAH">UAH</option>
+              <option value="EUR">EUR</option>
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Днів</span>
+            <input
+              type="number"
+              min="0"
+              value={svcDraft.term_days}
+              onChange={(e) => setDraft({ ...svcDraft, term_days: e.target.value })}
+              placeholder="365"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            />
+          </label>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-semibold text-slate-700">Короткий опис</span>
+          <textarea
+            rows={2}
+            value={svcDraft.description}
+            onChange={(e) => setDraft({ ...svcDraft, description: e.target.value })}
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+          />
+        </label>
+      </div>
+
+      {/* Freemius */}
+      <div className="space-y-3 border-t border-slate-200 pt-4">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Freemius
+        </div>
+
+        <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-800 cursor-pointer min-h-[48px]">
+          <input
+            type="checkbox"
+            checked={svcDraft.freemius_enabled}
+            onChange={(e) => setDraft({ ...svcDraft, freemius_enabled: e.target.checked })}
+            className="h-5 w-5 rounded border-slate-300 text-blue-700"
+          />
+          <span>Увімкнути оплату та ліцензування через Freemius</span>
+        </label>
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Product ID</span>
+            <input
+              type="text"
+              value={svcDraft.freemius_product_id}
+              onChange={(e) =>
+                setDraft({ ...svcDraft, freemius_product_id: e.target.value })
+              }
+              placeholder="12345"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Plan ID</span>
+            <input
+              type="text"
+              value={svcDraft.freemius_plan_id}
+              onChange={(e) => setDraft({ ...svcDraft, freemius_plan_id: e.target.value })}
+              placeholder="67890"
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Білий список */}
+      <div className="space-y-3 border-t border-slate-200 pt-4">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Білий список
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-semibold text-slate-700">
+            Email у білому списку (через кому або з нового рядка)
+          </span>
+          <textarea
+            rows={2}
+            value={svcDraft.whitelist_emails}
+            onChange={(e) => setDraft({ ...svcDraft, whitelist_emails: e.target.value })}
+            placeholder="client@site.com, partner@domain.ua"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-xs font-semibold text-slate-700">
+            Домени у білому списку (через кому або з нового рядка)
+          </span>
+          <textarea
+            rows={2}
+            value={svcDraft.whitelist_domains}
+            onChange={(e) => setDraft({ ...svcDraft, whitelist_domains: e.target.value })}
+            placeholder="example.com, shop.ua"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none"
+          />
+        </label>
+      </div>
+
+      {savedId === svcDraft.localId && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+          Збережено локально — передається на сайт автоматично.
+        </div>
+      )}
+
+      <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+        <button
+          type="button"
+          onClick={() => {
+            if (isNewForm) setCreatingService(false);
+            else setExpandedServiceId(null);
+            setDraft(null);
+          }}
+          className="w-full sm:w-auto rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer min-h-[46px]"
+        >
+          Згорнути
+        </button>
+
+        <button
+          type="submit"
+          className="w-full sm:flex-1 rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[46px]"
+        >
+          {isNewForm ? 'Створити послугу' : 'Зберегти зміни'}
+        </button>
+      </div>
+    </form>
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Оплати</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Основні дані по Freemius і Приват Конверт: клієнти, домени, суми та активації.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setDraftSettings(payBoxSettings);
-              setShowSettings(true);
-            }}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer min-h-[44px] whitespace-nowrap"
-          >
-            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-            <span>Налаштування методів</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[44px] whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>Додати оплату</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Quiet summary strip */}
-      <div className="grid grid-cols-3 gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-        <div>
-          <div className="text-xs text-slate-500">Активних активацій</div>
-          <div className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
-            {totals.active}
-          </div>
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">Freemius</div>
-          <div className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
-            {totals.freemius}
-          </div>
-        </div>
-        <div>
-          <div className="text-xs text-slate-500">Приват Конверт</div>
-          <div className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
-            {totals.konvert}
-          </div>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div
-          className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1"
-          role="tablist"
-          aria-label="Спосіб оплати"
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <button
+          type="button"
+          onClick={toggleCreateService}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[46px] whitespace-nowrap shrink-0"
         >
-          {(
-            [
-              { id: 'all', label: 'Усі оплати' },
-              { id: 'freemius', label: 'Freemius' },
-              { id: 'konvert', label: 'Приват Конверт' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={methodFilter === tab.id}
-              onClick={() => setMethodFilter(tab.id)}
-              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer min-h-[38px] whitespace-nowrap ${
-                methodFilter === tab.id
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>{creatingService ? 'Скасувати' : 'Нова послуга PayBox'}</span>
+        </button>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative flex-1">
           <Search
             className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
             aria-hidden="true"
@@ -207,373 +352,185 @@ export function PaymentsSection({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Пошук email або домену..."
-            aria-label="Пошук оплат"
-            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            placeholder="Пошук послуги або клієнта…"
+            aria-label="Пошук по PayBox та ліцензіях"
+            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none min-h-[46px]"
           />
         </div>
       </div>
 
-      {/* Table / List */}
-      {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Оплат за вибраним фільтром поки немає. Після синхронізації з WordPress тут з’являться записи Freemius і Приват Конверт.
+      {/* Inline New PayBox Service Accordion */}
+      {creatingService && draft && (
+        <div className="overflow-hidden rounded-xl border border-blue-200 bg-white">
+          <div className="px-4 py-3 text-sm font-bold text-slate-900">Нова послуга PayBox</div>
+          {renderServiceForm(draft, true)}
         </div>
-      ) : (
-        <div className="rounded-2xl border border-slate-200 bg-white divide-y divide-slate-100">
-          {filtered.map((item) => {
-            const projName =
-              item.project_name || projectNameById.get(item.project_id) || 'Загальна послуга';
-            const methodLabel =
-              item.method === 'freemius'
-                ? 'Freemius'
-                : item.method === 'konvert'
-                  ? 'Приват Конверт'
-                  : 'Інший метод';
-            return (
-              <div
-                key={item.localId}
-                className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
-                    <span className="truncate">{item.customer_email || item.activation_target}</span>
-                    {item.activation_target && item.activation_target !== item.customer_email && (
-                      <span className="font-mono text-xs font-normal text-slate-500">
-                        ({item.activation_target})
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                    <span className="font-medium text-slate-700">{methodLabel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{projName}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                      {item.amount || '0'} {item.currency || 'UAH'}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span
-                      className={
-                        item.activation_status === 'active'
-                          ? 'text-emerald-700 font-semibold'
-                          : item.activation_status === 'revoked'
-                            ? 'text-rose-700 font-semibold'
-                            : 'text-amber-700 font-semibold'
-                      }
-                    >
-                      {item.activation_status === 'active'
-                        ? 'Активно'
-                        : item.activation_status === 'revoked'
-                          ? 'Відкликано'
-                          : 'Очікує'}
-                    </span>
-                    {item.dirty && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-amber-700 font-semibold">очікує синхронізації</span>
-                      </>
-                    )}
-                  </div>
-                </div>
+      )}
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {item.activation_status !== 'active' ? (
-                    <button
-                      type="button"
-                      onClick={() => toggleActivation(item, 'active')}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer min-h-[40px]"
-                    >
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Активувати</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => toggleActivation(item, 'revoked')}
-                      className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer min-h-[40px]"
-                    >
-                      Відкликати
-                    </button>
-                  )}
+      {/* PayBox Services Accordion List */}
+      <div className="space-y-2">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1">
+          Послуги PayBox ({filteredServices.length})
+        </div>
 
+        {filteredServices.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-500">
+            {services.length === 0
+              ? 'Послуги PayBox ще не передані з WordPress або не створені. Натисніть «Нова послуга PayBox» або додайте вивантаження paybox_services[] у плагін.'
+              : 'За вашим пошуком послуг не знайдено.'}
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {filteredServices.map((svc) => {
+              const isOpen = expandedServiceId === svc.localId && draft !== null;
+              return (
+                <div key={svc.localId}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsNew(false);
-                      setEditing({ ...item });
-                    }}
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                    aria-label="Редагувати оплату"
+                    onClick={() => toggleServiceAccordion(svc)}
+                    aria-expanded={isOpen}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-slate-50 transition-colors cursor-pointer min-h-[56px]"
                   >
-                    <Pencil className="h-4 w-4" aria-hidden="true" />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="truncate text-sm font-bold text-slate-900">{svc.name}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 tabular-nums">
+                        <span className={svc.enabled ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                          {svc.enabled ? 'Увімкнено' : 'Вимкнено'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono font-semibold text-slate-800">
+                          {svc.price || '0'} {svc.currency}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{svc.freemius_enabled ? 'Freemius увімкн.' : 'Без Freemius'}</span>
+                        {svc.dirty && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-amber-700 font-semibold">очікує синхронізації</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {isOpen ? (
+                      <ChevronUp className="h-5 w-5 text-slate-500 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-5 w-5 text-slate-400 shrink-0" aria-hidden="true" />
+                    )}
                   </button>
+
+                  {isOpen && draft && renderServiceForm(draft, false)}
                 </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Freemius Activations / Licenses List */}
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowLicenses((v) => !v)}
+          className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-slate-50 cursor-pointer min-h-[52px]"
+        >
+          <div>
+            <div className="text-sm font-bold text-slate-900">
+              Активації та ліцензії Freemius ({freemiusPayments.length})
+            </div>
+            <div className="text-xs text-slate-500">
+              Клієнти, домени та швидке керування доступом
+            </div>
+          </div>
+          {showLicenses ? (
+            <ChevronUp className="h-5 w-5 text-slate-500 shrink-0" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-5 w-5 text-slate-400 shrink-0" aria-hidden="true" />
+          )}
+        </button>
+
+        {showLicenses && (
+          <div className="border-t border-slate-200 divide-y divide-slate-100">
+            {freemiusPayments.length === 0 ? (
+              <div className="p-5 text-center text-sm text-slate-500">
+                Записів Freemius поки немає.
               </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Edit/Create Payment Modal */}
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleSaveForm}
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-slate-200 bg-white p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-lg font-bold text-slate-900">
-                {isNew ? 'Нова оплата / активація' : 'Редагування оплати'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Метод оплати</span>
-                <select
-                  value={editing.method}
-                  onChange={(e) =>
-                    setEditing({ ...editing, method: e.target.value as PaymentItem['method'] })
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm min-h-[44px]"
-                >
-                  <option value="freemius">Freemius</option>
-                  <option value="konvert">Приват Конверт</option>
-                  <option value="other">Інший</option>
-                </select>
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Проєкт</span>
-                <select
-                  value={editing.project_id}
-                  onChange={(e) => setEditing({ ...editing, project_id: Number(e.target.value) })}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm min-h-[44px]"
-                >
-                  <option value={0}>Без прив’язки</option>
-                  {projects.map((p) => (
-                    <option key={p.localId} value={p.id || 0}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="text-xs font-semibold text-slate-700">Email клієнта *</span>
-                <input
-                  type="email"
-                  required
-                  value={editing.customer_email}
-                  onChange={(e) => setEditing({ ...editing, customer_email: e.target.value })}
-                  placeholder="client@example.com"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm min-h-[44px]"
-                />
-              </label>
-
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="text-xs font-semibold text-slate-700">Домен або email активації</span>
-                <input
-                  type="text"
-                  value={editing.activation_target}
-                  onChange={(e) => setEditing({ ...editing, activation_target: e.target.value })}
-                  placeholder="example.com або client@example.com"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm min-h-[44px]"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Сума</span>
-                <input
-                  type="text"
-                  value={editing.amount}
-                  onChange={(e) => setEditing({ ...editing, amount: e.target.value })}
-                  placeholder="990"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-sm min-h-[44px]"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Валюта</span>
-                <select
-                  value={editing.currency}
-                  onChange={(e) => setEditing({ ...editing, currency: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm min-h-[44px]"
-                >
-                  <option value="UAH">UAH</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                </select>
-              </label>
-
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="text-xs font-semibold text-slate-700">Стан активації</span>
-                <select
-                  value={editing.activation_status}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      activation_status: e.target.value as PaymentItem['activation_status'],
-                      payment_status: e.target.value === 'active' ? 'paid' : 'pending',
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm min-h-[44px]"
-                >
-                  <option value="active">Активно</option>
-                  <option value="pending">Очікує підтвердження</option>
-                  <option value="revoked">Відкликано</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 cursor-pointer min-h-[44px]"
-              >
-                Скасувати
-              </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[44px]"
-              >
-                Зберегти локально
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Payment Methods Settings Modal (clean, NO code examples/secrets) */}
-      {showSettings && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleSavePaySettings}
-            className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 bg-white p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-lg font-bold text-slate-900">Налаштування оплат Pay Box</h3>
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5 cursor-pointer">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">Freemius</div>
-                  <div className="text-xs text-slate-500">Автоматична активація PRO після оплати</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={draftSettings.freemius_enabled}
-                  onChange={(e) =>
-                    setDraftSettings({ ...draftSettings, freemius_enabled: e.target.checked })
-                  }
-                  className="h-5 w-5 rounded border-slate-300 text-blue-700"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3.5 cursor-pointer">
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">Приват Конверт</div>
-                  <div className="text-xs text-slate-500">Прийом переказів у конверт із ручним або швидким підтвердженням</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={draftSettings.konvert_enabled}
-                  onChange={(e) =>
-                    setDraftSettings({ ...draftSettings, konvert_enabled: e.target.checked })
-                  }
-                  className="h-5 w-5 rounded border-slate-300 text-blue-700"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Посилання на Конверт за замовчуванням</span>
-                <input
-                  type="url"
-                  value={draftSettings.konvert_default_url}
-                  onChange={(e) =>
-                    setDraftSettings({ ...draftSettings, konvert_default_url: e.target.value })
-                  }
-                  placeholder="https://next.privat24.ua/..."
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm min-h-[44px]"
-                />
-              </label>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700">Отримувач</span>
-                  <input
-                    type="text"
-                    value={draftSettings.konvert_payee}
-                    onChange={(e) =>
-                      setDraftSettings({ ...draftSettings, konvert_payee: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm min-h-[44px]"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-slate-700">Базова валюта</span>
-                  <select
-                    value={draftSettings.default_currency}
-                    onChange={(e) =>
-                      setDraftSettings({
-                        ...draftSettings,
-                        default_currency: e.target.value as PayBoxSettings['default_currency'],
-                      })
-                    }
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm min-h-[44px]"
+            ) : (
+              freemiusPayments.map((item) => {
+                const projName =
+                  item.project_name || projectNameById.get(item.project_id) || 'Послуга PayBox';
+                return (
+                  <div
+                    key={item.localId}
+                    className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <option value="UAH">UAH</option>
-                    <option value="USD">USD</option>
-                    <option value="EUR">EUR</option>
-                  </select>
-                </label>
-              </div>
-            </div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="truncate text-sm font-semibold text-slate-900">
+                        {item.customer_email || item.activation_target || 'Без email'}
+                      </div>
+                      {item.activation_target && item.activation_target !== item.customer_email && (
+                        <div className="truncate font-mono text-xs text-slate-600">
+                          {item.activation_target}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 tabular-nums">
+                        <span>{projName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {item.amount || '0'} {item.currency || 'USD'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            item.activation_status === 'active'
+                              ? 'text-emerald-700 font-semibold'
+                              : item.activation_status === 'revoked'
+                                ? 'text-rose-700 font-semibold'
+                                : 'text-amber-700 font-semibold'
+                          }
+                        >
+                          {item.activation_status === 'active'
+                            ? 'Активно'
+                            : item.activation_status === 'revoked'
+                              ? 'Відкликано'
+                              : 'Очікує'}
+                        </span>
+                        {item.dirty && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-amber-700 font-semibold">очікує синхронізації</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
 
-            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
-              <button
-                type="button"
-                onClick={() => setShowSettings(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 cursor-pointer min-h-[44px]"
-              >
-                Скасувати
-              </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[44px]"
-              >
-                Зберегти локально
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+                    <div className="shrink-0">
+                      {item.activation_status !== 'active' ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleLicenseState(item, 'active')}
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer min-h-[44px]"
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Активувати</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleLicenseState(item, 'revoked')}
+                          className="w-full sm:w-auto rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer min-h-[44px]"
+                        >
+                          Відкликати
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

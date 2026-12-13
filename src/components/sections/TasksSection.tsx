@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Check, Pencil, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Plus, Search, Trash2 } from 'lucide-react';
 import type { ProjectItem, TaskItem, TaskPriority, TaskStatus } from '../../types/uapm';
 import { generateUuid } from '../../lib/storage';
 
@@ -10,11 +10,12 @@ interface TasksSectionProps {
 }
 
 export function TasksSection({ tasks, projects, onSaveTask }: TasksSectionProps) {
-  const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'completed'>('all');
   const [search, setSearch] = useState('');
   const [quickTitle, setQuickTitle] = useState('');
   const [quickProjectId, setQuickProjectId] = useState<number>(0);
-  const [editing, setEditing] = useState<TaskItem | null>(null);
+  const [expandedUuid, setExpandedUuid] = useState<string | null>(null);
+  const [draft, setDraft] = useState<TaskItem | null>(null);
 
   const projectNames = useMemo(() => {
     const m = new Map<number, string>();
@@ -27,7 +28,9 @@ export function TasksSection({ tasks, projects, onSaveTask }: TasksSectionProps)
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tasks.filter((t) => {
-      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (t.deleted_at) return false;
+      if (statusFilter === 'open' && t.status === 'completed') return false;
+      if (statusFilter === 'completed' && t.status !== 'completed') return false;
       if (!q) return true;
       return [t.title, t.description, t.notes, t.executor, projectNames.get(t.project_id) || '']
         .join(' ')
@@ -74,100 +77,91 @@ export function TasksSection({ tasks, projects, onSaveTask }: TasksSectionProps)
     });
   };
 
-  const handleSaveModal = (e: FormEvent) => {
+  const toggleAccordion = (task: TaskItem) => {
+    if (expandedUuid === task.uuid) {
+      setExpandedUuid(null);
+      setDraft(null);
+    } else {
+      setExpandedUuid(task.uuid);
+      setDraft({ ...task });
+    }
+  };
+
+  const handleSaveTaskForm = (e: FormEvent) => {
     e.preventDefault();
-    if (!editing || !editing.title.trim()) return;
+    if (!draft || !draft.title.trim()) return;
     onSaveTask({
-      ...editing,
-      title: editing.title.trim(),
-      completed_at: editing.status === 'completed' ? editing.completed_at || new Date().toISOString() : '',
+      ...draft,
+      title: draft.title.trim(),
+      completed_at:
+        draft.status === 'completed' ? draft.completed_at || new Date().toISOString() : '',
       updated_at: new Date().toISOString(),
       dirty: true,
     });
-    setEditing(null);
+    setExpandedUuid(null);
+    setDraft(null);
+  };
+
+  const handleSoftDelete = (task: TaskItem) => {
+    onSaveTask({
+      ...task,
+      deleted_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      dirty: true,
+    });
+    setExpandedUuid(null);
+    setDraft(null);
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Задачі</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Пишіть і редагуйте задачі офлайн — при появі інтернету вони самі додадуться у плагін.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() =>
-            setEditing({
-              uuid: generateUuid(),
-              project_id: projects[0]?.id ?? 0,
-              title: '',
-              description: '',
-              notes: '',
-              executor: '',
-              status: 'pending',
-              priority: 'normal',
-              due_date: '',
-              completed_at: '',
-              revision: 1,
-              updated_at: new Date().toISOString(),
-            })
-          }
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[44px] whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Детальна задача</span>
-        </button>
-      </div>
-
-      {/* Instant 1-line offline task capture */}
+    <div className="space-y-4">
+      {/* Quick add task */}
       <form
         onSubmit={handleQuickAdd}
-        className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col gap-3 sm:flex-row sm:items-center"
+        className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5"
       >
         <input
           type="text"
           value={quickTitle}
           onChange={(e) => setQuickTitle(e.target.value)}
-          placeholder="Швидко додати задачу (працює і без інтернету)..."
-          aria-label="Назва швидкої задачі"
-          className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none min-h-[44px]"
+          placeholder="Нове завдання (працює й без інтернету)…"
+          aria-label="Нове завдання"
+          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none min-h-[46px]"
         />
-        <select
-          value={quickProjectId}
-          onChange={(e) => setQuickProjectId(Number(e.target.value))}
-          aria-label="Проєкт для задачі"
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 min-h-[44px] sm:w-52"
-        >
-          <option value={0}>Без проєкту</option>
-          {projects.map((p) => (
-            <option key={p.localId} value={p.id || 0}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer min-h-[44px] whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Додати</span>
-        </button>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <select
+            value={quickProjectId}
+            onChange={(e) => setQuickProjectId(Number(e.target.value))}
+            aria-label="Проєкт для завдання"
+            className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm text-slate-700 min-h-[44px]"
+          >
+            <option value={0}>Без проєкту</option>
+            {projects.map((p) => (
+              <option key={p.localId} value={p.id || 0}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[44px] whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Додати завдання</span>
+          </button>
+        </div>
       </form>
 
-      {/* Filters */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Filter & Search */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         <div
-          className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1"
+          className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 self-start"
           role="tablist"
         >
           {(
             [
               { id: 'all', label: 'Усі' },
-              { id: 'pending', label: 'Очікують' },
-              { id: 'in_progress', label: 'В роботі' },
+              { id: 'open', label: 'Активні' },
               { id: 'completed', label: 'Виконані' },
             ] as const
           ).map((tab) => (
@@ -188,7 +182,7 @@ export function TasksSection({ tasks, projects, onSaveTask }: TasksSectionProps)
           ))}
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative flex-1">
           <Search
             className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
             aria-hidden="true"
@@ -197,33 +191,31 @@ export function TasksSection({ tasks, projects, onSaveTask }: TasksSectionProps)
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Пошук задач..."
-            aria-label="Пошук задач"
-            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-sm min-h-[44px]"
+            placeholder="Пошук завдань…"
+            aria-label="Пошук завдань"
+            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-3 text-base sm:text-sm min-h-[44px]"
           />
         </div>
       </div>
 
-      {/* Tasks List */}
+      {/* Tasks Accordion List */}
       {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Задач за вибраними умовами немає.
+        <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+          Завдань за вибраними умовами немає.
         </div>
       ) : (
-        <div className="rounded-2xl border border-slate-200 bg-white divide-y divide-slate-100">
+        <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">
           {filtered.map((task) => {
             const done = task.status === 'completed';
+            const isOpen = expandedUuid === task.uuid && draft !== null;
             return (
-              <div
-                key={task.uuid}
-                className="p-4 sm:p-5 flex items-start justify-between gap-3"
-              >
-                <div className="flex items-start gap-3 min-w-0">
+              <div key={task.uuid}>
+                <div className="flex items-start gap-2.5 px-3.5 py-3.5">
                   <button
                     type="button"
                     onClick={() => cycleTaskStatus(task)}
-                    aria-label="Змінити статус задачі"
-                    className={`mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                    aria-label="Змінити статус завдання"
+                    className={`mt-0.5 flex h-11 w-11 items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
                       done
                         ? 'border-emerald-600 bg-emerald-600 text-white'
                         : task.status === 'in_progress'
@@ -234,195 +226,176 @@ export function TasksSection({ tasks, projects, onSaveTask }: TasksSectionProps)
                     <Check className="h-4 w-4" aria-hidden="true" />
                   </button>
 
-                  <div className="min-w-0 space-y-1">
-                    <div
-                      className={`text-sm font-semibold ${
-                        done ? 'line-through text-slate-400' : 'text-slate-900'
-                      }`}
-                    >
-                      {task.title}
+                  <button
+                    type="button"
+                    onClick={() => toggleAccordion(task)}
+                    aria-expanded={isOpen}
+                    className="flex-1 flex items-center justify-between gap-2 text-left min-w-0 min-h-[44px] cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div
+                        className={`text-sm font-bold ${
+                          done ? 'line-through text-slate-400' : 'text-slate-900'
+                        }`}
+                      >
+                        {task.title}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 tabular-nums">
+                        <span>{projectNames.get(task.project_id) || 'Загальне'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {task.status === 'completed'
+                            ? 'Виконано'
+                            : task.status === 'in_progress'
+                              ? 'В роботі'
+                              : 'Очікує'}
+                        </span>
+                        {task.due_date && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono">{task.due_date.slice(0, 10)}</span>
+                          </>
+                        )}
+                        {task.dirty && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-amber-700 font-semibold">очікує синхронізації</span>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                      <span>{projectNames.get(task.project_id) || 'Загальна'}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {task.status === 'completed'
-                          ? 'Виконано'
-                          : task.status === 'in_progress'
-                            ? 'В роботі'
-                            : 'Очікує'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Пріоритет:{' '}
-                        {task.priority === 'urgent'
-                          ? 'Терміново'
-                          : task.priority === 'high'
-                            ? 'Високий'
-                            : task.priority === 'low'
-                              ? 'Низький'
-                              : 'Звичайний'}
-                      </span>
-                      {task.due_date && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{task.due_date.slice(0, 10)}</span>
-                        </>
-                      )}
-                      {task.dirty && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-amber-700 font-semibold">офлайн-зміна</span>
-                        </>
-                      )}
-                    </div>
-                    {task.notes && (
-                      <p className="text-xs text-slate-600 line-clamp-2">{task.notes}</p>
+
+                    {isOpen ? (
+                      <ChevronUp className="h-5 w-5 text-slate-500 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-5 w-5 text-slate-400 shrink-0" aria-hidden="true" />
                     )}
-                  </div>
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setEditing({ ...task })}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer shrink-0"
-                  aria-label={`Редагувати ${task.title}`}
-                >
-                  <Pencil className="h-4 w-4" aria-hidden="true" />
-                </button>
+                {isOpen && draft && (
+                  <form
+                    onSubmit={handleSaveTaskForm}
+                    className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3.5"
+                  >
+                    <label className="block space-y-1">
+                      <span className="text-xs font-semibold text-slate-700">Назва завдання *</span>
+                      <input
+                        type="text"
+                        required
+                        value={draft.title}
+                        onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm min-h-[44px]"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Проєкт</span>
+                        <select
+                          value={draft.project_id}
+                          onChange={(e) =>
+                            setDraft({ ...draft, project_id: Number(e.target.value) })
+                          }
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm min-h-[44px]"
+                        >
+                          <option value={0}>Без проєкту</option>
+                          {projects.map((p) => (
+                            <option key={p.localId} value={p.id || 0}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Статус</span>
+                        <select
+                          value={draft.status}
+                          onChange={(e) =>
+                            setDraft({ ...draft, status: e.target.value as TaskStatus })
+                          }
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm min-h-[44px]"
+                        >
+                          <option value="pending">Очікує</option>
+                          <option value="in_progress">В роботі</option>
+                          <option value="completed">Виконано</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Пріоритет</span>
+                        <select
+                          value={draft.priority}
+                          onChange={(e) =>
+                            setDraft({ ...draft, priority: e.target.value as TaskPriority })
+                          }
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm min-h-[44px]"
+                        >
+                          <option value="low">Низький</option>
+                          <option value="normal">Звичайний</option>
+                          <option value="high">Високий</option>
+                          <option value="urgent">Терміново</option>
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-xs font-semibold text-slate-700">Термін (до)</span>
+                        <input
+                          type="date"
+                          value={draft.due_date ? draft.due_date.slice(0, 10) : ''}
+                          onChange={(e) => setDraft({ ...draft, due_date: e.target.value })}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm min-h-[44px]"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-semibold text-slate-700">Нотатки</span>
+                      <textarea
+                        rows={2}
+                        value={draft.notes}
+                        onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm"
+                      />
+                    </label>
+
+                    <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSoftDelete(task)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer min-h-[44px]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Видалити</span>
+                      </button>
+
+                      <div className="flex flex-col-reverse sm:flex-row gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedUuid(null);
+                            setDraft(null);
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 cursor-pointer min-h-[44px]"
+                        >
+                          Згорнути
+                        </button>
+                        <button
+                          type="submit"
+                          className="rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[44px]"
+                        >
+                          Зберегти зміни
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
               </div>
             );
           })}
-        </div>
-      )}
-
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form
-            onSubmit={handleSaveModal}
-            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-slate-200 bg-white p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-lg font-bold text-slate-900">Редагування задачі</h3>
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="text-xs font-semibold text-slate-700">Назва задачі *</span>
-                <input
-                  type="text"
-                  required
-                  value={editing.title}
-                  onChange={(e) => setEditing({ ...editing, title: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm min-h-[44px]"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Проєкт</span>
-                <select
-                  value={editing.project_id}
-                  onChange={(e) => setEditing({ ...editing, project_id: Number(e.target.value) })}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm min-h-[44px]"
-                >
-                  <option value={0}>Без проєкту</option>
-                  {projects.map((p) => (
-                    <option key={p.localId} value={p.id || 0}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Статус</span>
-                <select
-                  value={editing.status}
-                  onChange={(e) =>
-                    setEditing({ ...editing, status: e.target.value as TaskStatus })
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm min-h-[44px]"
-                >
-                  <option value="pending">Очікує</option>
-                  <option value="in_progress">В роботі</option>
-                  <option value="completed">Виконано</option>
-                </select>
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Пріоритет</span>
-                <select
-                  value={editing.priority}
-                  onChange={(e) =>
-                    setEditing({ ...editing, priority: e.target.value as TaskPriority })
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm min-h-[44px]"
-                >
-                  <option value="low">Низький</option>
-                  <option value="normal">Звичайний</option>
-                  <option value="high">Високий</option>
-                  <option value="urgent">Терміново</option>
-                </select>
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-700">Термін (до)</span>
-                <input
-                  type="date"
-                  value={editing.due_date ? editing.due_date.slice(0, 10) : ''}
-                  onChange={(e) => setEditing({ ...editing, due_date: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm min-h-[44px]"
-                />
-              </label>
-
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="text-xs font-semibold text-slate-700">Опис</span>
-                <textarea
-                  rows={2}
-                  value={editing.description}
-                  onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
-                />
-              </label>
-
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="text-xs font-semibold text-slate-700">Нотатки</span>
-                <textarea
-                  rows={2}
-                  value={editing.notes}
-                  onChange={(e) => setEditing({ ...editing, notes: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
-                />
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 cursor-pointer min-h-[44px]"
-              >
-                Скасувати
-              </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer min-h-[44px]"
-              >
-                Зберегти локально
-              </button>
-            </div>
-          </form>
         </div>
       )}
     </div>
