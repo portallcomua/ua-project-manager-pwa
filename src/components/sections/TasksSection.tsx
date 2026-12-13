@@ -9,12 +9,14 @@ interface TasksSectionProps {
   projects: ProjectItem[];
   onSaveTask: (task: TaskItem) => void;
   cloudAgentTasks: CloudAgentTaskItem[];
+  cloudAgentSites: CloudAgentSite[];
   credentials: WpCredentials | null;
   isOnline: boolean;
   onSaveCloudAgentTask: (task: CloudAgentTaskItem) => void;
+  onSaveCloudAgentSites: (sites: CloudAgentSite[]) => void;
 }
 
-export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, credentials, isOnline, onSaveCloudAgentTask }: TasksSectionProps) {
+export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cloudAgentSites, credentials, isOnline, onSaveCloudAgentTask, onSaveCloudAgentSites }: TasksSectionProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'completed'>('all');
   const [search, setSearch] = useState('');
   const [quickTitle, setQuickTitle] = useState('');
@@ -23,7 +25,6 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cre
   const [draft, setDraft] = useState<TaskItem | null>(null);
 
   const [cloudNote, setCloudNote] = useState('');
-  const [cloudSites, setCloudSites] = useState<CloudAgentSite[]>([]);
   const [cloudSiteId, setCloudSiteId] = useState('main');
   const cloudRequestsRef = useRef(new Set<string>());
 
@@ -37,7 +38,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cre
           fetchCloudAgentTasks(credentials),
         ]);
         if (!active) return;
-        setCloudSites(siteRows);
+        onSaveCloudAgentSites(siteRows);
         if (!siteRows.some((site) => site.site_id === cloudSiteId)) setCloudSiteId('main');
         for (const serverTask of serverRows) {
           const local = cloudAgentTasks.find((task) => task.clientUuid && task.clientUuid === serverTask.clientUuid);
@@ -55,7 +56,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cre
     void refreshCloudAgent();
     const timer = window.setInterval(() => void refreshCloudAgent(), 12000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [credentials, isOnline]);
+  }, [credentials, isOnline, onSaveCloudAgentSites]);
 
   useEffect(() => {
     if (!credentials || !isOnline) return;
@@ -86,7 +87,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cre
     event.preventDefault();
     const prompt = cloudNote.trim();
     if (!prompt) return;
-    const site = cloudSites.find((item) => item.site_id === cloudSiteId);
+    const site = cloudAgentSites.find((item) => item.site_id === cloudSiteId);
     const id = generateUuid();
     onSaveCloudAgentTask({
       localId: id,
@@ -230,7 +231,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cre
           <textarea value={cloudNote} onChange={(event) => setCloudNote(event.target.value)} rows={3} placeholder="Запиши ідею або завдання для UA Cloud Agent AI…" className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none" />
           <div className="flex flex-col gap-2 sm:flex-row">
             <select value={cloudSiteId} onChange={(event) => setCloudSiteId(event.target.value)} aria-label="Сайт для AI-завдання" className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm">
-              {(cloudSites.length ? cloudSites : [{ site_id: 'main', label: 'Основний сайт', url: '', main: true, connected: true }]).map((site) => <option key={site.site_id} value={site.site_id}>{site.label}</option>)}
+              {(cloudAgentSites.length ? cloudAgentSites : [{ site_id: 'main', label: 'Основний сайт', url: '', main: true, connected: true }]).map((site) => <option key={site.site_id} value={site.site_id}>{site.label}</option>)}
             </select>
             <button type="submit" disabled={!cloudNote.trim()} className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"><Plus className="h-4 w-4" />Зберегти примітку</button>
           </div>
