@@ -40,7 +40,7 @@ jobs:
       - name: Configure Capacitor Android wrapper
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
-          node -e 'const fs = require("fs"); fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager", webDir: "dist", server: { androidScheme: "https" } }, null, 2));'
+          node -e 'const fs = require("fs"); const v = process.env.GITHUB_RUN_NUMBER || "0"; fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager v1.2." + v, webDir: "dist", server: { androidScheme: "https" } }, null, 2));'
           npx cap add android
           npx cap copy android
 
@@ -105,7 +105,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete apk-latest --yes || true
-          gh release create apk-latest UA-Project-Manager.apk \
-            --title "UA Project Manager (Android APK)" \
-            --notes "Готовий Android APK для встановлення на телефон." \
+          echo "1.2.${GITHUB_RUN_NUMBER}" > app-version.txt
+          gh release create apk-latest UA-Project-Manager.apk app-version.txt \
+            --title "UA Project Manager v1.2.${GITHUB_RUN_NUMBER}" \
+            --notes "Версія 1.2.${GITHUB_RUN_NUMBER}. APK для оновлення або встановлення UA Project Manager." \
             --latest || true
