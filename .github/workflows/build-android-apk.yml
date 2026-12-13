@@ -38,7 +38,7 @@ jobs:
       - name: Configure Capacitor Android wrapper
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
-          node -e 'const fs = require("fs"); fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager", webDir: "dist", server: { androidScheme: "https" }, plugins: { CapacitorHttp: { enabled: true } } }, null, 2));'
+          node -e 'const fs = require("fs"); fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager", webDir: "dist", server: { androidScheme: "https" } }, null, 2));'
           npx cap add android
           npx cap copy android
 

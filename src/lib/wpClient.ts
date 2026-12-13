@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   AdItem,
   ContactListItem,
@@ -77,7 +77,9 @@ function parseJsonSafe<T>(rawText: string): T | null {
 // Universal timeout fetch that works on older Android WebViews without AbortSignal.timeout()
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+  const timer = controller
+    ? window.setTimeout(() => controller.abort(new Error('UAPM_TIMEOUT')), timeoutMs)
+    : null;
   try {
     return await fetch(url, {
       ...init,
@@ -90,6 +92,18 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
+function isAbortOrTimeoutError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof Error) {
+    return (
+      err.name === 'AbortError' ||
+      err.message === 'UAPM_TIMEOUT' ||
+      err.message.toLowerCase().includes('aborted')
+    );
+  }
+  return false;
+}
+
 async function wpRequest<T>(
   creds: WpCredentials,
   restPath: string,
@@ -98,6 +112,7 @@ async function wpRequest<T>(
 ): Promise<HttpResult<T>> {
   const siteUrl = normalizeSiteUrl(creds.siteUrl);
   const authorization = encodeBasicAuth(creds.username, creds.appPassword);
+  const timeoutMs = restPath.includes('/mobile/sync') || restPath.includes('/mailings/') ? 90000 : 30000;
 
   // In native Capacitor APK (or file/capacitor schemes) there is no local Node proxy — call WordPress directly.
   const isNative =
@@ -124,7 +139,7 @@ async function wpRequest<T>(
             body,
           }),
         },
-        25000,
+        timeoutMs,
       );
 
       const contentType = (proxyRes.headers.get('content-type') || '').toLowerCase();
@@ -168,7 +183,7 @@ async function wpRequest<T>(
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       },
-      25000,
+      timeoutMs,
     );
     const text = await directRes.text();
     const parsed = parseJsonSafe<T>(text);
@@ -190,6 +205,53 @@ async function wpRequest<T>(
         : errObj?.message || text.slice(0, 220) || `HTTP ${directRes.status}`,
     };
   } catch (err) {
+    // Fallback to native CapacitorHttp ONLY if standard WebView fetch fails (e.g. missing CORS headers on custom server)
+    if (Capacitor.isNativePlatform() && !isAbortOrTimeoutError(err)) {
+      try {
+        const capRes = await CapacitorHttp.request({
+          url: `${siteUrl}${restPath}`,
+          method,
+          headers: {
+            Authorization: authorization,
+            Accept: 'application/json',
+            ...(body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+          },
+          data: body,
+          connectTimeout: 25000,
+          readTimeout: timeoutMs,
+        });
+        const rawData =
+          typeof capRes.data === 'string' ? parseJsonSafe<T>(capRes.data) : (capRes.data as T);
+        const ok = capRes.status >= 200 && capRes.status < 300;
+        const errObj = rawData as { message?: string } | null;
+        return {
+          ok,
+          status: capRes.status,
+          data: rawData ?? null,
+          errorText: ok ? '' : errObj?.message || `HTTP ${capRes.status}`,
+        };
+      } catch (nativeErr) {
+        return {
+          ok: false,
+          status: 0,
+          data: null,
+          errorText:
+            nativeErr instanceof Error
+              ? nativeErr.message
+              : 'Не вдалося з’єднатися з WordPress.',
+        };
+      }
+    }
+
+    if (isAbortOrTimeoutError(err)) {
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        errorText: `Сервер не відповів за ${Math.round(timeoutMs / 1000)} сек. Перевірте інтернет або спробуйте ще раз.`,
+      };
+    }
+
     return {
       ok: false,
       status: 0,
