@@ -44,6 +44,10 @@ jobs:
           node -e 'const fs = require("fs"); const v = process.env.GITHUB_RUN_NUMBER || "0"; fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager v1.2." + v, webDir: "dist", server: { androidScheme: "https" } }, null, 2));'
           npx cap add android
           npx cap copy android
+          cp android-template/ApkInstallerPlugin.java android/app/src/main/java/ua/uaserver/uapm/ApkInstallerPlugin.java
+          sed -i '/import com.getcapacitor.BridgeActivity;/i import android.os.Bundle;' android/app/src/main/java/ua/uaserver/uapm/MainActivity.java
+          sed -i '/public class MainActivity extends BridgeActivity {/a\    @Override\n    public void onCreate(Bundle savedInstanceState) {\n        registerPlugin(ApkInstallerPlugin.class);\n        super.onCreate(savedInstanceState);\n    }' android/app/src/main/java/ua/uaserver/uapm/MainActivity.java
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' android/app/src/main/AndroidManifest.xml
 
       - name: Ensure permanent signing keystore
         env:
