@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: uapm-android-apk-main
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -45,8 +49,20 @@ jobs:
           npx cap add android
           npx cap copy android
           cp android-template/ApkInstallerPlugin.java android/app/src/main/java/ua/uaserver/uapm/ApkInstallerPlugin.java
-          sed -i '/import com.getcapacitor.BridgeActivity;/i import android.os.Bundle;' android/app/src/main/java/ua/uaserver/uapm/MainActivity.java
-          sed -i '/public class MainActivity extends BridgeActivity {/a\    @Override\n    public void onCreate(Bundle savedInstanceState) {\n        registerPlugin(ApkInstallerPlugin.class);\n        super.onCreate(savedInstanceState);\n    }' android/app/src/main/java/ua/uaserver/uapm/MainActivity.java
+          cat > android/app/src/main/java/ua/uaserver/uapm/MainActivity.java <<'JAVA'
+          package ua.uaserver.uapm;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(ApkInstallerPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          JAVA
           sed -i '/<application/i\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' android/app/src/main/AndroidManifest.xml
 
       - name: Ensure permanent signing keystore
