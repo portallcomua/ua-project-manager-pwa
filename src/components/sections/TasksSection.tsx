@@ -443,7 +443,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
                       />
                     </label>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <label className="block space-y-1">
                         <span className="text-xs font-semibold text-slate-700">Проєкт</span>
                         <select
@@ -478,7 +478,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
                       </label>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <label className="block space-y-1">
                         <span className="text-xs font-semibold text-slate-700">Пріоритет</span>
                         <select
