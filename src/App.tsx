@@ -33,7 +33,7 @@ import {
   loadWorkspaceData,
   saveWorkspaceData,
 } from './lib/storage';
-import { checkServerReachable, pollMailingProgress, runFullSync } from './lib/wpClient';
+import { checkServerReachable, createCloudAgentTask, fetchCloudAgentSites, fetchCloudAgentTasks, pollMailingProgress, runFullSync } from './lib/wpClient';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import { APP_VERSION } from './lib/appVersion';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -101,6 +101,7 @@ export function App() {
   const syncLockRef = useRef(false);
   const prevOnlineRef = useRef(isOnline);
   const autoSyncTimerRef = useRef<number | null>(null);
+  const cloudAgentRequestsRef = useRef(new Set<string>());
 
   const commitData = useCallback(
     (updater: WorkspaceStoreData | ((prev: WorkspaceStoreData) => WorkspaceStoreData)) => {
@@ -178,6 +179,69 @@ export function App() {
       }
     };
   }, [performSync]);
+
+  // Send activated AI notes from the device queue, even when the Tasks accordion is closed.
+  useEffect(() => {
+    if (!hydrated || !isOnline || !data.credentials) return;
+    for (const task of data.cloudAgentTasks.filter((item) => item.status === 'queued_offline')) {
+      if (cloudAgentRequestsRef.current.has(task.clientUuid)) continue;
+      cloudAgentRequestsRef.current.add(task.clientUuid);
+      commitData((prev) => ({
+        ...prev,
+        cloudAgentTasks: prev.cloudAgentTasks.map((item) => item.localId === task.localId ? { ...item, status: 'submitting', error: '' } : item),
+      }));
+      void createCloudAgentTask(data.credentials, task.prompt, task.siteId || 'main', task.clientUuid)
+        .then((created) => commitData((prev) => ({
+          ...prev,
+          cloudAgentTasks: prev.cloudAgentTasks.map((item) => item.localId === task.localId ? {
+            ...item, serverId: created.id, status: created.status as CloudAgentTaskItem['status'], error: '', updatedAt: new Date().toISOString(),
+          } : item),
+        })))
+        .catch((error: unknown) => commitData((prev) => ({
+          ...prev,
+          cloudAgentTasks: prev.cloudAgentTasks.map((item) => item.localId === task.localId ? {
+            ...item, status: 'failed', error: error instanceof Error ? error.message : 'Не вдалося відправити завдання.', updatedAt: new Date().toISOString(),
+          } : item),
+        })))
+        .finally(() => cloudAgentRequestsRef.current.delete(task.clientUuid));
+    }
+  }, [hydrated, isOnline, data.credentials, data.cloudAgentTasks, commitData]);
+
+  // Refresh the AI task journal and the connected-site list in the background.
+  useEffect(() => {
+    if (!hydrated || !isOnline || !data.credentials) return;
+    let active = true;
+    const refreshCloudAgent = async () => {
+      try {
+        const [sites, serverTasks] = await Promise.all([
+          fetchCloudAgentSites(data.credentials!),
+          fetchCloudAgentTasks(data.credentials!),
+        ]);
+        if (!active) return;
+        const labels = new Map(sites.map((site) => [site.site_id, site.label]));
+        commitData((prev) => {
+          const merged = [...prev.cloudAgentTasks];
+          for (const serverTask of serverTasks) {
+            const index = merged.findIndex((item) =>
+              (serverTask.clientUuid && item.clientUuid === serverTask.clientUuid) ||
+              (serverTask.serverId && item.serverId === serverTask.serverId),
+            );
+            const normalized = { ...serverTask, siteLabel: labels.get(serverTask.siteId) || serverTask.siteLabel };
+            if (index >= 0) merged[index] = { ...merged[index], ...normalized, localId: merged[index].localId };
+            else merged.unshift(normalized);
+          }
+          const sitesChanged = JSON.stringify(prev.cloudAgentSites) !== JSON.stringify(sites);
+          const tasksChanged = JSON.stringify(prev.cloudAgentTasks) !== JSON.stringify(merged);
+          return sitesChanged || tasksChanged ? { ...prev, cloudAgentSites: sites, cloudAgentTasks: merged } : prev;
+        });
+      } catch {
+        // Keep cached sites and task results available when the server is temporarily unreachable.
+      }
+    };
+    void refreshCloudAgent();
+    const timer = window.setInterval(() => void refreshCloudAgent(), 12000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [hydrated, isOnline, data.credentials, commitData]);
 
   // Auto-sync immediately when internet returns
   useEffect(() => {
@@ -337,10 +401,6 @@ export function App() {
       next[index] = { ...next[index], ...task, localId: next[index].localId };
       return { ...prev, cloudAgentTasks: next };
     });
-  }, [commitData]);
-
-  const handleSaveCloudAgentSites = useCallback((sites: WorkspaceStoreData['cloudAgentSites']) => {
-    commitData((prev) => ({ ...prev, cloudAgentSites: sites }));
   }, [commitData]);
 
   const handleQueueMailing = (campaign: MailingCampaignItem) => {
@@ -743,7 +803,6 @@ export function App() {
                             credentials={data.credentials}
                             isOnline={isOnline}
                             onSaveCloudAgentTask={handleSaveCloudAgentTask}
-                            onSaveCloudAgentSites={handleSaveCloudAgentSites}
                           />
                         )}
                       </div>
