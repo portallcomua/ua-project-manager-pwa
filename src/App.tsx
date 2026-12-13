@@ -76,6 +76,7 @@ export function App() {
   const [data, setData] = useState<WorkspaceStoreData>(INITIAL_WORKSPACE_DATA);
   const [appUpdate, setAppUpdate] = useState<{ version: string; downloadUrl: string } | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -102,16 +103,23 @@ export function App() {
 
   const handleInstallUpdate = async () => {
     if (!appUpdate || installingUpdate) return;
+    setUpdateError(null);
     setInstallingUpdate(true);
     try {
       if (Capacitor.isNativePlatform()) {
         await ApkInstaller.downloadAndInstall({ url: appUpdate.downloadUrl, fileName: 'UA-Project-Manager-update.apk' });
       } else {
-        window.open(appUpdate.downloadUrl, '_blank', 'noopener,noreferrer');
+        const link = document.createElement('a');
+        link.href = appUpdate.downloadUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Не вдалося запустити встановлення оновлення.';
-      window.alert(message);
+      setUpdateError(message);
     } finally {
       setInstallingUpdate(false);
     }
@@ -575,11 +583,10 @@ export function App() {
                       Project Manager
                     </span>
                     <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-500">
-                      v{import.meta.env.VITE_APP_VERSION || '1.2.20'}
+                      v{APP_VERSION}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                    <span>v{APP_VERSION}</span><span aria-hidden="true">·</span>
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
                         isOnline ? 'bg-emerald-600' : 'bg-amber-500'
@@ -634,9 +641,10 @@ export function App() {
       <main className="flex-1 mx-auto w-full max-w-6xl px-3.5 py-4 pb-10 sm:px-5 space-y-4">
         {appUpdate ? (
           <section className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-1">
               <p className="text-sm font-bold text-slate-900">Доступна нова версія UA Project Manager v{appUpdate.version}</p>
-              <p className="mt-0.5 text-xs text-slate-600">Поточна версія: v{APP_VERSION}. Для APK Android відкриє системне підтвердження оновлення.</p>
+              <p className="text-xs text-slate-600">Поточна версія: v{APP_VERSION}. Для APK Android відкриє системне підтвердження оновлення.</p>
+              {updateError ? <p className="text-xs font-medium text-rose-700">{updateError}</p> : null}
             </div>
             <button type="button" onClick={() => void handleInstallUpdate()} disabled={installingUpdate} className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60">
               <RefreshCw className={`h-4 w-4 ${installingUpdate ? 'animate-spin' : ''}`} />{installingUpdate ? 'Завантаження…' : 'Оновити'}
