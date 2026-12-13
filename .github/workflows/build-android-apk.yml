@@ -35,34 +35,60 @@ jobs:
           npm run build
           rm -rf dist/downloads dist/assets/aistudio
 
-      - name: Cache Android debug keystore (keeps signing key identical across updates)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android
-          key: uapm-android-debug-keystore-v1
-
       - name: Configure Capacitor Android wrapper
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
           node -e 'const fs = require("fs"); fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager", webDir: "dist", server: { androidScheme: "https" }, plugins: { CapacitorHttp: { enabled: true } } }, null, 2));'
           npx cap add android
           npx cap copy android
+
+      - name: Ensure permanent signing keystore
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          mkdir -p android/app ~/.android
+          rm -f android/app/uapm-debug.keystore
+          if gh release download signing-key-v1 --pattern uapm-debug.keystore --output android/app/uapm-debug.keystore 2>/dev/null && [ -s android/app/uapm-debug.keystore ]; then
+            echo "Restored permanent signing keystore from signing-key-v1."
+          else
+            echo "Creating permanent signing keystore..."
+            keytool -genkeypair -v \
+              -keystore android/app/uapm-debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10950 \
+              -dname "CN=UA Project Manager,O=UAServer,C=UA"
+            gh release delete signing-key-v1 --yes 2>/dev/null || true
+            gh release create signing-key-v1 android/app/uapm-debug.keystore \
+              --prerelease \
+              --title "Signing Keystore (Permanent)" \
+              --notes "Постійний ключ підпису APK для оновлень без видалення додатка."
+          fi
+          cp android/app/uapm-debug.keystore ~/.android/debug.keystore
           node -e '
             const fs = require("fs");
             const p = "android/app/build.gradle";
             let g = fs.readFileSync(p, "utf8");
-            const vCode = 10 + Number(process.env.GITHUB_RUN_NUMBER || 1);
-            const vName = "1.1." + (process.env.GITHUB_RUN_NUMBER || 1);
+            const vCode = 20 + Number(process.env.GITHUB_RUN_NUMBER || 1);
+            const vName = "1.2." + (process.env.GITHUB_RUN_NUMBER || 1);
             g = g.replace(/versionCode\s+\d+/, "versionCode " + vCode).replace(/versionName\s+"[^"]+"/, "versionName \"" + vName + "\"");
+            const signingBlock = `\n    signingConfigs {\n        debug {\n            storeFile file("uapm-debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n`;
+            g = g.replace(/android\s*\{/, "android {" + signingBlock);
             fs.writeFileSync(p, g);
           '
 
       - name: Build Android APK
         run: |
+          set -e
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk ../UA-Project-Manager.apk
+          keytool -printcert -jarfile ../UA-Project-Manager.apk | grep -E 'Owner:|Issuer:|SHA256:' || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
