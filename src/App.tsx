@@ -83,8 +83,8 @@ export function App() {
         });
         if (!response.ok) return;
         const release = await response.json() as { name?: string; assets?: Array<{ name?: string; browser_download_url?: string }> };
-        const match = String(release.name ?? '').match(/(\\d+\\.\\d+\\.\\d+)/);
-        const apk = release.assets?.find((asset) => /\\.apk$/i.test(String(asset.name ?? '')));
+        const match = String(release.name ?? '').match(/(\d+\.\d+\.\d+)/);
+        const apk = release.assets?.find((asset) => /\.apk$/i.test(String(asset.name ?? '')));
         if (!active || !match || !apk?.browser_download_url) return;
         if (compareAppVersions(match[1], APP_VERSION) > 0) {
           setAppUpdate({ version: match[1], downloadUrl: apk.browser_download_url });
