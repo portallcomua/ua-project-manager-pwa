@@ -228,6 +228,7 @@ export interface WorkspaceStoreData {
   advertising: AdItem[];
   tasks: TaskItem[];
   cloudAgentTasks: CloudAgentTaskItem[];
+  cloudAgentSites: CloudAgentSite[];
   contactLists: ContactListItem[];
   emailTemplates: EmailTemplateItem[];
   mailingCampaigns: MailingCampaignItem[];
