@@ -76,8 +76,9 @@ jobs:
             const vCode = 20 + Number(process.env.GITHUB_RUN_NUMBER || 1);
             const vName = "1.2." + (process.env.GITHUB_RUN_NUMBER || 1);
             g = g.replace(/versionCode\s+\d+/, "versionCode " + vCode).replace(/versionName\s+"[^"]+"/, "versionName \"" + vName + "\"");
-            const signingBlock = `\n    signingConfigs {\n        debug {\n            storeFile file("uapm-debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n`;
+            const signingBlock = `\n    signingConfigs {\n        release {\n            storeFile file("uapm-debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n`;
             g = g.replace(/android\s*\{/, "android {" + signingBlock);
+            g = g.replace(/minifyEnabled\s+false/, "signingConfig signingConfigs.release\n            minifyEnabled false");
             fs.writeFileSync(p, g);
           '
 
@@ -86,8 +87,8 @@ jobs:
           set -e
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../UA-Project-Manager.apk
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../UA-Project-Manager.apk
           keytool -printcert -jarfile ../UA-Project-Manager.apk | grep -E 'Owner:|Issuer:|SHA256:' || true
 
       - name: Upload APK artifact
