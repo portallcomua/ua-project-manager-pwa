@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Bot, Check, ChevronDown, ChevronUp, Circle, Plus, RefreshCw, Search, Trash2, WifiOff } from 'lucide-react';
 import type { CloudAgentSite, CloudAgentTaskItem, ProjectItem, TaskItem, TaskPriority, TaskStatus, WpCredentials } from '../../types/uapm';
-import { createCloudAgentTask, fetchCloudAgentSites, fetchCloudAgentTasks } from '../../lib/wpClient';
 import { generateUuid } from '../../lib/storage';
 
 interface TasksSectionProps {
@@ -13,10 +12,9 @@ interface TasksSectionProps {
   credentials: WpCredentials | null;
   isOnline: boolean;
   onSaveCloudAgentTask: (task: CloudAgentTaskItem) => void;
-  onSaveCloudAgentSites: (sites: CloudAgentSite[]) => void;
 }
 
-export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cloudAgentSites, credentials, isOnline, onSaveCloudAgentTask, onSaveCloudAgentSites }: TasksSectionProps) {
+export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cloudAgentSites, credentials, isOnline, onSaveCloudAgentTask }: TasksSectionProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'completed'>('all');
   const [search, setSearch] = useState('');
   const [quickTitle, setQuickTitle] = useState('');
@@ -26,63 +24,6 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
 
   const [cloudNote, setCloudNote] = useState('');
   const [cloudSiteId, setCloudSiteId] = useState('main');
-  const cloudRequestsRef = useRef(new Set<string>());
-
-  useEffect(() => {
-    if (!credentials || !isOnline) return;
-    let active = true;
-    const refreshCloudAgent = async () => {
-      try {
-        const [siteRows, serverRows] = await Promise.all([
-          fetchCloudAgentSites(credentials),
-          fetchCloudAgentTasks(credentials),
-        ]);
-        if (!active) return;
-        onSaveCloudAgentSites(siteRows);
-        if (!siteRows.some((site) => site.site_id === cloudSiteId)) setCloudSiteId('main');
-        for (const serverTask of serverRows) {
-          const local = cloudAgentTasks.find((task) => task.clientUuid && task.clientUuid === serverTask.clientUuid);
-          onSaveCloudAgentTask({
-            ...(local || serverTask),
-            ...serverTask,
-            localId: local?.localId || serverTask.localId,
-            siteLabel: siteRows.find((site) => site.site_id === serverTask.siteId)?.label || serverTask.siteLabel,
-          });
-        }
-      } catch {
-        // Keep offline drafts and the last known journal visible.
-      }
-    };
-    void refreshCloudAgent();
-    const timer = window.setInterval(() => void refreshCloudAgent(), 12000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [credentials, isOnline, onSaveCloudAgentSites]);
-
-  useEffect(() => {
-    if (!credentials || !isOnline) return;
-    const queued = cloudAgentTasks.filter((task) => task.status === 'queued_offline');
-    for (const task of queued) {
-      if (cloudRequestsRef.current.has(task.clientUuid)) continue;
-      cloudRequestsRef.current.add(task.clientUuid);
-      onSaveCloudAgentTask({ ...task, status: 'submitting', error: '', updatedAt: new Date().toISOString() });
-      void createCloudAgentTask(credentials, task.prompt, task.siteId || 'main', task.clientUuid)
-        .then((created) => onSaveCloudAgentTask({
-          ...task,
-          serverId: created.id,
-          status: created.status as CloudAgentTaskItem['status'],
-          error: '',
-          updatedAt: new Date().toISOString(),
-        }))
-        .catch((error: unknown) => onSaveCloudAgentTask({
-          ...task,
-          status: 'failed',
-          error: error instanceof Error ? error.message : 'Не вдалося відправити завдання.',
-          updatedAt: new Date().toISOString(),
-        }))
-        .finally(() => cloudRequestsRef.current.delete(task.clientUuid));
-    }
-  }, [cloudAgentTasks, credentials, isOnline, onSaveCloudAgentTask]);
-
   const addCloudNote = (event: FormEvent) => {
     event.preventDefault();
     const prompt = cloudNote.trim();
