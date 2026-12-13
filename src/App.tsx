@@ -35,6 +35,7 @@ import {
 } from './lib/storage';
 import { checkServerReachable, pollMailingProgress, runFullSync } from './lib/wpClient';
 import { useOnlineStatus } from './hooks/usePWAInstall';
+import { APP_VERSION } from './lib/appVersion';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { LoginSetupScreen } from './components/LoginSetupScreen';
 import { ProjectsSection } from './components/sections/ProjectsSection';
@@ -434,7 +435,7 @@ export function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Compact Sticky Mobile Header (<= 56px) */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2 px-3.5 sm:px-5">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3.5 sm:px-5">
           <div className="flex items-center gap-2.5 min-w-0">
             {view === 'settings' ? (
               <button
@@ -454,7 +455,8 @@ export function App() {
                   <div className="truncate text-sm font-bold text-slate-900 leading-tight">
                     Project Manager
                   </div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                    <span>v{APP_VERSION}</span><span aria-hidden="true">·</span>
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
                         isOnline ? 'bg-emerald-600' : 'bg-amber-500'
@@ -506,7 +508,7 @@ export function App() {
       </header>
 
       {/* Main Single-Column Mobile-First Viewport */}
-      <main className="flex-1 mx-auto w-full max-w-2xl px-3.5 py-4 pb-10 sm:px-5 space-y-4">
+      <main className="flex-1 mx-auto w-full max-w-6xl px-3.5 py-4 pb-10 sm:px-5 space-y-4">
         {view === 'settings' ? (
           <SettingsAndGuideSection
             data={data}
