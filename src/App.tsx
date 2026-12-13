@@ -44,6 +44,16 @@ import { MailingsSection } from './components/sections/MailingsSection';
 import { TasksSection } from './components/sections/TasksSection';
 import { SettingsAndGuideSection } from './components/SettingsAndGuideSection';
 
+function compareAppVersions(left: string, right: string): number {
+  const a = left.split('.').map((part) => Number(part) || 0);
+  const b = right.split('.').map((part) => Number(part) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] || 0) - (b[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 function formatSyncDateTime(iso: string | null): string {
   if (!iso) return 'ще не було';
   const d = new Date(iso);
@@ -62,6 +72,30 @@ export function App() {
   const [view, setView] = useState<ViewMode>('workspace');
   const [openAccordion, setOpenAccordion] = useState<AccordionSectionId | null>(null);
   const [data, setData] = useState<WorkspaceStoreData>(INITIAL_WORKSPACE_DATA);
+  const [appUpdate, setAppUpdate] = useState<{ version: string; downloadUrl: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const checkLatestApk = async () => {
+      try {
+        const response = await fetch('https://api.github.com/repos/portallcomua/ua-project-manager-pwa/releases/tags/apk-latest', {
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (!response.ok) return;
+        const release = await response.json() as { name?: string; assets?: Array<{ name?: string; browser_download_url?: string }> };
+        const match = String(release.name ?? '').match(/(\\d+\\.\\d+\\.\\d+)/);
+        const apk = release.assets?.find((asset) => /\\.apk$/i.test(String(asset.name ?? '')));
+        if (!active || !match || !apk?.browser_download_url) return;
+        if (compareAppVersions(match[1], APP_VERSION) > 0) {
+          setAppUpdate({ version: match[1], downloadUrl: apk.browser_download_url });
+        }
+      } catch {
+        // The app remains fully usable if GitHub is temporarily unavailable.
+      }
+    };
+    void checkLatestApk();
+    return () => { active = false; };
+  }, []);
 
   const dataRef = useRef<WorkspaceStoreData>(INITIAL_WORKSPACE_DATA);
   const syncLockRef = useRef(false);
@@ -513,6 +547,17 @@ export function App() {
 
       {/* Main Single-Column Mobile-First Viewport */}
       <main className="flex-1 mx-auto w-full max-w-6xl px-3.5 py-4 pb-10 sm:px-5 space-y-4">
+        {appUpdate ? (
+          <section className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900">Доступна нова версія UA Project Manager v{appUpdate.version}</p>
+              <p className="mt-0.5 text-xs text-slate-600">Поточна версія: v{APP_VERSION}. Для APK Android відкриє системне підтвердження оновлення.</p>
+            </div>
+            <button type="button" onClick={() => window.location.assign(appUpdate.downloadUrl)} className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800">
+              <RefreshCw className="h-4 w-4" />Оновити
+            </button>
+          </section>
+        ) : null}
         {view === 'settings' ? (
           <SettingsAndGuideSection
             data={data}
