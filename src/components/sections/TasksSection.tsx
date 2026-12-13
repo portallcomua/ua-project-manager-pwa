@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Bot, Check, ChevronDown, ChevronUp, Circle, Plus, RefreshCw, Search, Send, Trash2, WifiOff } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronUp, Circle, Plus, RefreshCw, Search, Trash2, WifiOff } from 'lucide-react';
 import type { CloudAgentSite, CloudAgentTaskItem, ProjectItem, TaskItem, TaskPriority, TaskStatus, WpCredentials } from '../../types/uapm';
 import { createCloudAgentTask, fetchCloudAgentSites, fetchCloudAgentTasks } from '../../lib/wpClient';
 import { generateUuid } from '../../lib/storage';
@@ -222,7 +222,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, cre
               <p className="text-xs text-slate-500">Нотатки — плани. Увімкни перемикач, щоб відправити на сервер.</p>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium  ${isOnline ? 'text-emerald-700' : 'text-amber-700'}">
+          <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${isOnline ? 'text-emerald-700' : 'text-amber-700'}`}>
             <Circle className="h-2.5 w-2.5 fill-current" />{isOnline ? 'Онлайн' : 'Офлайн'}
           </span>
         </div>
