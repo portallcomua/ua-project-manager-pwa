@@ -1,6 +1,8 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   AdItem,
+  CloudAgentSite,
+  CloudAgentTaskItem,
   ContactListItem,
   EmailTemplateItem,
   MailingCampaignItem,
@@ -952,3 +954,78 @@ export async function pollMailingProgress(
   }
   return mergeCampaigns(res.data.campaigns, localCampaigns);
 }
+
+interface RawCloudAgentTask {
+  id?: number;
+  prompt?: string;
+  client_uuid?: string;
+  site_id?: string;
+  status?: string;
+  result?: string | null;
+  error?: string | null;
+  attempts?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export async function fetchCloudAgentSites(creds: WpCredentials): Promise<CloudAgentSite[]> {
+  const res = await wpRequest<{ sites?: Array<Record<string, unknown>> }>(
+    creds,
+    '/wp-json/uapm-cloud-agent/v1/ai/sites',
+    'GET',
+  );
+  if (!res.ok || !res.data || !Array.isArray(res.data.sites)) {
+    throw new Error(res.errorText || 'Не вдалося отримати список сайтів UA Cloud Agent.');
+  }
+  return res.data.sites.map((site) => ({
+    site_id: String(site.site_id ?? 'main'),
+    label: String(site.label ?? site.url ?? 'Сайт'),
+    url: String(site.url ?? ''),
+    main: Boolean(site.main),
+    connected: Boolean(site.connected),
+  }));
+}
+
+export async function createCloudAgentTask(
+  creds: WpCredentials,
+  prompt: string,
+  siteId: string,
+  clientUuid: string,
+): Promise<{ id: number; status: string }> {
+  const res = await wpRequest<{ id?: number; status?: string; message?: string }>(
+    creds,
+    '/wp-json/uapm-cloud-agent/v1/ai/tasks',
+    'POST',
+    { prompt, site_id: siteId, client_uuid: clientUuid },
+  );
+  if (!res.ok || !res.data || !Number(res.data.id)) {
+    throw new Error(res.errorText || res.data?.message || 'Не вдалося додати завдання до UA Cloud Agent AI.');
+  }
+  return { id: Number(res.data.id), status: String(res.data.status ?? 'pending') };
+}
+
+export async function fetchCloudAgentTasks(creds: WpCredentials): Promise<CloudAgentTaskItem[]> {
+  const res = await wpRequest<RawCloudAgentTask[]>(
+    creds,
+    '/wp-json/uapm-cloud-agent/v1/ai/tasks?limit=50',
+    'GET',
+  );
+  if (!res.ok || !Array.isArray(res.data)) {
+    throw new Error(res.errorText || 'Не вдалося отримати журнал UA Cloud Agent AI.');
+  }
+  return res.data.map((row) => ({
+    localId: row.client_uuid || `server-ai-${Number(row.id ?? 0)}`,
+    clientUuid: String(row.client_uuid ?? ''),
+    serverId: Number(row.id ?? 0) || undefined,
+    prompt: String(row.prompt ?? ''),
+    siteId: String(row.site_id ?? 'main'),
+    siteLabel: String(row.site_id ?? 'main'),
+    status: (String(row.status ?? 'pending') as CloudAgentTaskItem['status']),
+    result: String(row.result ?? ''),
+    error: String(row.error ?? ''),
+    attempts: Number(row.attempts ?? 0),
+    createdAt: String(row.created_at ?? ''),
+    updatedAt: String(row.updated_at ?? ''),
+  }));
+}
+
