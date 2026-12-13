@@ -119,7 +119,7 @@ function normalizeWorkspaceData(raw: Partial<WorkspaceStoreData> | null | undefi
     },
     advertising: Array.isArray(raw.advertising) ? raw.advertising : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
-    cloudAgentTasks: Array.isArray(raw.cloudAgentTasks) ? raw.cloudAgentTasks : [],
+    cloudAgentTasks: Array.isArray(raw.cloudAgentTasks) ? raw.cloudAgentTasks.map((task) => task.status === 'submitting' ? { ...task, status: 'queued_offline' } : task) : [],
     cloudAgentSites: Array.isArray(raw.cloudAgentSites) ? raw.cloudAgentSites : [],
     contactLists: Array.isArray(raw.contactLists) ? raw.contactLists : [],
     emailTemplates: Array.isArray(raw.emailTemplates) ? raw.emailTemplates : [],
