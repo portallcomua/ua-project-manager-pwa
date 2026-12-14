@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { Bot, Check, ChevronDown, ChevronUp, Circle, Plus, RefreshCw, Search, Trash2, WifiOff } from 'lucide-react';
 import type { CloudAgentSite, CloudAgentTaskItem, ProjectItem, TaskItem, TaskPriority, TaskStatus, WpCredentials } from '../../types/uapm';
 import { generateUuid } from '../../lib/storage';
+import { resolveCloudAgentTaskApproval } from '../../lib/wpClient';
 
 interface TasksSectionProps {
   tasks: TaskItem[];
@@ -21,6 +22,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
   const [quickProjectId, setQuickProjectId] = useState<number>(0);
   const [expandedUuid, setExpandedUuid] = useState<string | null>(null);
   const [draft, setDraft] = useState<TaskItem | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState<number | null>(null);
 
   const [cloudNote, setCloudNote] = useState('');
   const [cloudSiteId, setCloudSiteId] = useState('main');
@@ -98,6 +100,23 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
       dirty: true,
     });
     setQuickTitle('');
+  };
+
+  const resolveApproval = async (task: CloudAgentTaskItem, decision: 'approve' | 'reject') => {
+    if (!credentials || !task.serverId || approvalBusy !== null) return;
+    setApprovalBusy(task.serverId);
+    try {
+      await resolveCloudAgentTaskApproval(credentials, task.serverId, decision);
+      onSaveCloudAgentTask({
+        ...task,
+        status: decision === 'approve' ? 'processing' : 'rejected',
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Помилка підтвердження.');
+    } finally {
+      setApprovalBusy(null);
+    }
   };
 
   const cycleTaskStatus = (task: TaskItem) => {
@@ -199,6 +218,18 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
                     </div>
                     {task.status === 'failed' && !task.serverId ? <button type="button" onClick={() => activateCloudNote(task, true)} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"><RefreshCw className="h-3.5 w-3.5" />Повторити</button> : null}
                   </div>
+                  {task.progressNote ? <p className="text-xs text-blue-700">{task.progressNote}</p> : null}
+                  {task.pendingApproval ? (
+                    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
+                      <p className="text-xs font-semibold text-amber-900">Потрібне підтвердження: {task.pendingApproval.actionLabel || task.pendingApproval.action}</p>
+                      <p className="break-all text-xs text-amber-800">Сайт: {task.pendingApproval.site}</p>
+                      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs text-amber-900">{JSON.stringify(task.pendingApproval.params, null, 2)}</pre>
+                      <div className="flex gap-2">
+                        <button type="button" disabled={approvalBusy !== null} onClick={() => void resolveApproval(task, 'approve')} className="min-h-10 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50">{approvalBusy === task.serverId ? 'Обробка…' : 'Підтвердити'}</button>
+                        <button type="button" disabled={approvalBusy !== null} onClick={() => void resolveApproval(task, 'reject')} className="min-h-10 rounded-lg border border-rose-300 bg-white px-3 text-xs font-semibold text-rose-700 disabled:opacity-50">Відхилити</button>
+                      </div>
+                    </div>
+                  ) : null}
                   {task.error ? <p className="break-words rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{task.error}</p> : null}
                   {task.result ? <details className="rounded-lg bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Переглянути звіт / результат</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700">{task.result}</pre></details> : null}
                 </article>
