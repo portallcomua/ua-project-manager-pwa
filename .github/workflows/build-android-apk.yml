@@ -47,6 +47,8 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core@^6.1.2 @capacitor/cli@^6.1.2 @capacitor/android@^6.1.2
           node -e 'const fs = require("fs"); const v = process.env.GITHUB_RUN_NUMBER || "0"; fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager v1.2." + v, webDir: "dist", server: { androidScheme: "https" } }, null, 2));'
           npx cap add android
+          # Prefer Google's Maven Central mirror to avoid transient HTTP 429 responses.
+          node -e 'const fs=require("fs"); const p="android/build.gradle"; let s=fs.readFileSync(p,"utf8"); const mirror="maven { url \"https://maven-central.storage-download.googleapis.com/maven2/\" }"; s=s.replace(/mavenCentral\\(\\)/g, mirror + "\\n            mavenCentral()"); fs.writeFileSync(p,s);'
           npx cap copy android
           cp android-template/ApkInstallerPlugin.java android/app/src/main/java/ua/uaserver/uapm/ApkInstallerPlugin.java
           cat > android/app/src/main/java/ua/uaserver/uapm/MainActivity.java <<'JAVA'
