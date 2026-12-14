@@ -1009,6 +1009,8 @@ export async function pollMailingProgress(
 
 interface RawCloudAgentTask {
   id?: number;
+  progress_note?: string;
+  pending_approval?: { child_task_id?: number; action?: string; action_label?: string; site?: string; params?: Record<string, unknown> };
   prompt?: string;
   client_uuid?: string;
   site_id?: string;
@@ -1076,8 +1078,32 @@ export async function fetchCloudAgentTasks(creds: WpCredentials): Promise<CloudA
     result: String(row.result ?? ''),
     error: String(row.error ?? ''),
     attempts: Number(row.attempts ?? 0),
+    progressNote: String(row.progress_note ?? ''),
+    pendingApproval: row.pending_approval ? {
+      childTaskId: Number(row.pending_approval.child_task_id ?? 0),
+      action: String(row.pending_approval.action ?? ''),
+      actionLabel: String(row.pending_approval.action_label ?? ''),
+      site: String(row.pending_approval.site ?? ''),
+      params: row.pending_approval.params ?? {},
+    } : undefined,
     createdAt: String(row.created_at ?? ''),
     updatedAt: String(row.updated_at ?? ''),
   }));
 }
 
+
+export async function resolveCloudAgentTaskApproval(
+  creds: WpCredentials,
+  taskId: number,
+  decision: 'approve' | 'reject',
+): Promise<void> {
+  const res = await wpRequest<{ ok?: boolean }>(
+    creds,
+    `/wp-json/uapm-cloud-agent/v1/ai/tasks/${taskId}/${decision}`,
+    'POST',
+    {},
+  );
+  if (!res.ok || !res.data?.ok) {
+    throw new Error(res.errorText || 'Не вдалося обробити підтвердження UA Cloud Agent AI.');
+  }
+}
