@@ -209,6 +209,8 @@ export interface CloudAgentTaskItem {
   result: string;
   error: string;
   attempts: number;
+  progressNote?: string;
+  pendingApproval?: { childTaskId: number; action: string; actionLabel: string; site: string; params: Record<string, unknown> };
   createdAt: string;
   updatedAt: string;
 }
