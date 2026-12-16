@@ -1,4 +1,4 @@
-export type AccordionSectionId = 'projects' | 'payments' | 'mailings' | 'tasks';
+export type AccordionSectionId = 'projects' | 'advertising' | 'payments' | 'mailings' | 'tasks';
 export type ViewMode = 'workspace' | 'settings';
 export type SectionId = 'projects' | 'payments' | 'advertising' | 'tasks' | 'mailings' | 'settings';
 
