@@ -7,6 +7,7 @@ import {
   CreditCard,
   FolderKanban,
   ListTodo,
+  Megaphone,
   RefreshCw,
   Send,
   Settings,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import type {
   AccordionSectionId,
+  AdItem,
   MailingCampaignItem,
   PayBoxServiceItem,
   PaymentItem,
@@ -41,6 +43,7 @@ import { ApkInstaller } from './lib/apkInstaller';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { LoginSetupScreen } from './components/LoginSetupScreen';
 import { ProjectsSection } from './components/sections/ProjectsSection';
+import { AdvertisingSection } from './components/sections/AdvertisingSection';
 import { PaymentsSection } from './components/sections/PaymentsSection';
 import { MailingsSection } from './components/sections/MailingsSection';
 import { TasksSection } from './components/sections/TasksSection';
@@ -381,6 +384,16 @@ export function App() {
     scheduleAutoSync();
   };
 
+  const handleSaveAd = (ad: AdItem) => {
+    commitData((prev) => {
+      const exists = prev.advertising.some((item) => item.localId === ad.localId || (ad.id && item.id === ad.id));
+      return { ...prev, advertising: exists
+        ? prev.advertising.map((item) => item.localId === ad.localId || (ad.id && item.id === ad.id) ? ad : item)
+        : [ad, ...prev.advertising] };
+    });
+    scheduleAutoSync();
+  };
+
   const handleSavePayBoxService = (service: PayBoxServiceItem) => {
     commitData((prev) => {
       const exists = prev.payBoxServices.some((s) => s.localId === service.localId);
@@ -509,6 +522,7 @@ export function App() {
   ).length;
 
   const projectsDirty = data.projects.filter((p) => p.dirty).length;
+  const advertisingDirty = data.advertising.filter((ad) => ad.dirty).length;
   const paymentsDirty =
     data.payBoxServices.filter((s) => s.dirty).length +
     data.payments.filter((p) => p.dirty).length;
@@ -530,6 +544,13 @@ export function App() {
       subtitle: `${data.projects.length} у базі`,
       dirtyCount: projectsDirty,
       icon: FolderKanban,
+    },
+    {
+      id: 'advertising',
+      title: 'Реклама',
+      subtitle: `${data.advertising.length} блоків`,
+      dirtyCount: advertisingDirty,
+      icon: Megaphone,
     },
     {
       id: 'payments',
@@ -735,7 +756,7 @@ export function App() {
               )}
             </section>
 
-            {/* 4 Vertical Accordion Sections: Проєкти, Оплати, Розсилки, Завдання */}
+            {/* 5 Vertical Accordion Sections: Проєкти, Реклама, Оплати, Розсилки, Завдання */}
             <div className="space-y-3">
               {ACCORDIONS.map((item) => {
                 const Icon = item.icon;
@@ -803,6 +824,10 @@ export function App() {
                             projects={data.projects}
                             onSaveProject={handleSaveProject}
                           />
+                        )}
+
+                        {item.id === 'advertising' && (
+                          <AdvertisingSection ads={data.advertising} onSaveAd={handleSaveAd} />
                         )}
 
                         {item.id === 'payments' && (
