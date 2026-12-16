@@ -49,7 +49,7 @@ jobs:
           export APP_VERSION=$(node -p "require('./package.json').version")
           node -e 'const fs = require("fs"); const v = process.env.APP_VERSION; fs.writeFileSync("capacitor.config.json", JSON.stringify({ appId: "ua.uaserver.uapm", appName: "UA Project Manager v" + v, webDir: "dist", server: { androidScheme: "https" } }, null, 2));'
           npx cap add android
-          # Prefer Google's Maven Central mirror to avoid transient HTTP 429 responses.
+          # Prefer Google Maven Central mirror to avoid transient HTTP 429 responses.
           node -e 'const fs=require("fs"); const mirror="maven { url \"https://maven-central.storage-download.googleapis.com/maven2/\" }"; for (const p of ["android/build.gradle","android/settings.gradle"]) { if (!fs.existsSync(p)) continue; let s=fs.readFileSync(p,"utf8"); s=s.split("mavenCentral()").join(mirror + "\n            mavenCentral()"); s=s.split("gradlePluginPortal()").join(mirror + "\n            gradlePluginPortal()"); fs.writeFileSync(p,s); }'
           npx cap copy android
           cp android-template/ApkInstallerPlugin.java android/app/src/main/java/ua/uaserver/uapm/ApkInstallerPlugin.java
@@ -67,7 +67,18 @@ jobs:
               }
           }
           JAVA
-          sed -i '/<application/i\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/res/xml
+          cat > android/app/src/main/res/xml/file_paths.xml <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="updates" path="updates/" />
+    <files-path name="files" path="." />
+    <external-files-path name="my_images" path="." />
+</paths>
+XML
+          if ! grep -q "REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml; then
+            sed -i '/<application/i\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' android/app/src/main/AndroidManifest.xml
+          fi
 
       - name: Ensure permanent signing keystore
         env:
@@ -115,12 +126,7 @@ jobs:
           set -e
           cd android
           chmod +x gradlew
-          success=0
-          for attempt in 1 2 3; do
-            if ./gradlew assembleRelease --no-daemon --max-workers=2; then success=1; break; fi
-            if [ "$attempt" -lt 3 ]; then echo "Gradle dependency fetch failed; retry $attempt/3 after 30 seconds."; sleep 30; fi
-          done
-          test "$success" -eq 1
+          ./gradlew assembleRelease
           cp app/build/outputs/apk/release/app-release.apk ../UA-Project-Manager.apk
           keytool -printcert -jarfile ../UA-Project-Manager.apk | grep -E 'Owner:|Issuer:|SHA256:' || true
 
@@ -135,10 +141,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete apk-latest --yes || true
           APP_VERSION=$(node -p "require('./package.json').version")
           echo "$APP_VERSION" > app-version.txt
-          gh release create apk-latest UA-Project-Manager.apk app-version.txt \
-            --title "UA Project Manager v$APP_VERSION" \
-            --notes "Версія $APP_VERSION. APK для оновлення або встановлення UA Project Manager." \
-            --latest
+          if gh release view apk-latest >/dev/null 2>&1; then
+            gh release upload apk-latest UA-Project-Manager.apk app-version.txt --clobber
+            gh release edit apk-latest \
+              --title "UA Project Manager v$APP_VERSION" \
+              --notes "Версія $APP_VERSION. APK для оновлення або встановлення UA Project Manager." \
+              --latest
+          else
+            gh release create apk-latest UA-Project-Manager.apk app-version.txt \
+              --title "UA Project Manager v$APP_VERSION" \
+              --notes "Версія $APP_VERSION. APK для оновлення або встановлення UA Project Manager." \
+              --latest
+          fi
