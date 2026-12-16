@@ -334,6 +334,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
           {filtered.map((task) => {
             const done = task.status === 'completed';
             const isOpen = expandedUuid === task.uuid && draft !== null;
+            const excerpt = (task.description || task.notes || task.executor || '').trim();
             return (
               <div key={task.uuid}>
                 <div className="flex items-start gap-2.5 px-3.5 py-3.5">
@@ -366,6 +367,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
                       >
                         {task.title}
                       </div>
+                      {excerpt ? <p className="line-clamp-2 break-words text-xs text-slate-500">{excerpt}</p> : null}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 tabular-nums">
                         <span>{projectNames.get(task.project_id) || 'Загальне'}</span>
                         <span aria-hidden="true">·</span>
@@ -391,11 +393,14 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
                       </div>
                     </div>
 
-                    {isOpen ? (
-                      <ChevronUp className="h-5 w-5 text-slate-500 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ChevronDown className="h-5 w-5 text-slate-400 shrink-0" aria-hidden="true" />
-                    )}
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-blue-700">
+                      {isOpen ? 'Згорнути' : 'Переглянути'}
+                      {isOpen ? (
+                        <ChevronUp className="h-5 w-5 text-slate-500" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-5 w-5 text-slate-400" aria-hidden="true" />
+                      )}
+                    </span>
                   </button>
                 </div>
 
