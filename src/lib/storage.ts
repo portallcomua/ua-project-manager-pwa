@@ -1,4 +1,4 @@
-import type { PayBoxServiceItem, ProjectItem, WorkspaceStoreData } from '../types/uapm';
+import type { AdItem, PayBoxServiceItem, ProjectItem, WorkspaceStoreData } from '../types/uapm';
 
 const DB_NAME = 'uapm_companion_store';
 const DB_VERSION = 1;
@@ -63,6 +63,8 @@ function normalizeProject(raw: Partial<ProjectItem>): ProjectItem {
     status: raw.status ?? 'active',
     version: String(raw.version ?? '1.0.0'),
     website_url: String(raw.website_url ?? ''),
+    site_page_url: String(raw.site_page_url ?? ''),
+    github_url: String(raw.github_url ?? ''),
     wporg_url: String(raw.wporg_url ?? ''),
     price: String(raw.price ?? ''),
     support_email: String(raw.support_email ?? ''),
@@ -70,6 +72,30 @@ function normalizeProject(raw: Partial<ProjectItem>): ProjectItem {
     show_all_projects_link: Boolean(raw.show_all_projects_link ?? true),
     project_banner_html: String(raw.project_banner_html ?? ''),
     project_banner_visible: Boolean(raw.project_banner_visible ?? true),
+    updated_at: String(raw.updated_at ?? ''),
+    dirty: Boolean(raw.dirty),
+  };
+}
+
+function normalizeAd(raw: Partial<AdItem>): AdItem {
+  return {
+    localId: String(raw.localId ?? `loc-ad-${generateUuid()}`),
+    id: raw.id,
+    advertiser_id: raw.advertiser_id,
+    advertiser_name: String(raw.advertiser_name ?? ''),
+    advertiser_email: String(raw.advertiser_email ?? ''),
+    advertiser_website: String(raw.advertiser_website ?? ''),
+    project_ids: Array.isArray(raw.project_ids)
+      ? raw.project_ids.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0)
+      : [],
+    target_url: String(raw.target_url ?? ''),
+    banner_image: String(raw.banner_image ?? ''),
+    banner_html: String(raw.banner_html ?? ''),
+    monthly_price: String(raw.monthly_price ?? '0'),
+    currency: String(raw.currency ?? 'UAH'),
+    status: (raw.status as AdItem['status']) || 'active',
+    start_date: String(raw.start_date ?? ''),
+    end_date: String(raw.end_date ?? ''),
     updated_at: String(raw.updated_at ?? ''),
     dirty: Boolean(raw.dirty),
   };
@@ -117,7 +143,7 @@ function normalizeWorkspaceData(raw: Partial<WorkspaceStoreData> | null | undefi
       ...(raw.smsSettings ?? {}),
       phones: Array.isArray(raw.smsSettings?.phones) ? raw.smsSettings.phones : [],
     },
-    advertising: Array.isArray(raw.advertising) ? raw.advertising : [],
+    advertising: Array.isArray(raw.advertising) ? raw.advertising.map(normalizeAd) : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
     cloudAgentTasks: Array.isArray(raw.cloudAgentTasks) ? raw.cloudAgentTasks.map((task) => task.status === 'submitting' ? { ...task, status: 'queued_offline' } : task) : [],
     cloudAgentSites: Array.isArray(raw.cloudAgentSites) ? raw.cloudAgentSites : [],

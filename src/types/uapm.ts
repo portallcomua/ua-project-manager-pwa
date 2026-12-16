@@ -21,6 +21,8 @@ export interface ProjectItem {
   status: 'active' | 'paused' | 'archived';
   version: string;
   website_url: string;
+  site_page_url: string;
+  github_url: string;
   wporg_url: string;
   price: string;
   support_email: string;
@@ -91,6 +93,8 @@ export interface AdItem {
   advertiser_id?: number;
   advertiser_name: string;
   advertiser_email: string;
+  advertiser_website?: string;
+  project_ids?: number[];
   target_url: string;
   banner_image: string;
   banner_html: string;
@@ -198,6 +202,49 @@ export interface SmsAlertSettings {
 
 export type CloudAgentTaskStatus = 'draft' | 'queued_offline' | 'submitting' | 'pending' | 'processing' | 'awaiting_approval' | 'completed' | 'failed' | 'rejected';
 
+export interface CloudAgentPendingApproval {
+  child_task_id: number;
+  action: string;
+  action_label: string;
+  site: string;
+  params: Record<string, unknown>;
+  status: string;
+}
+
+export interface CloudAgentLogStep {
+  kind: 'call' | 'result' | 'assistant';
+  name?: string;
+  data: unknown;
+}
+
+export interface CloudAgentTaskLog {
+  id: number;
+  client_uuid: string;
+  site_id: string;
+  status: CloudAgentTaskStatus;
+  progress_note: string;
+  provider: string;
+  model: string;
+  tool_ok: number;
+  tool_failed: number;
+  usage: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+  backups: Array<{
+    path?: string;
+    backup_file?: string;
+    created_at?: string;
+  }>;
+  steps: CloudAgentLogStep[];
+  result: string;
+  error: string;
+  pending_approval: CloudAgentPendingApproval | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface CloudAgentTaskItem {
   localId: string;
   clientUuid: string;
@@ -206,11 +253,17 @@ export interface CloudAgentTaskItem {
   siteId: string;
   siteLabel: string;
   status: CloudAgentTaskStatus;
+  progressNote?: string;
+  provider?: string;
+  model?: string;
+  toolOk?: number;
+  toolFailed?: number;
+  totalTokens?: number;
+  backupsCount?: number;
+  pendingApproval?: CloudAgentPendingApproval | null;
   result: string;
   error: string;
   attempts: number;
-  progressNote?: string;
-  pendingApproval?: { childTaskId: number; action: string; actionLabel: string; site: string; params: Record<string, unknown> };
   createdAt: string;
   updatedAt: string;
 }

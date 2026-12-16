@@ -16,6 +16,8 @@ const EMPTY_PROJECT: Omit<ProjectItem, 'localId' | 'updated_at'> = {
   status: 'active',
   version: '1.0.0',
   website_url: '',
+  site_page_url: '',
+  github_url: '',
   wporg_url: '',
   price: '',
   support_email: '',
@@ -36,7 +38,7 @@ export function ProjectsSection({ projects, onSaveProject }: ProjectsSectionProp
     const q = search.trim().toLowerCase();
     if (!q) return projects;
     return projects.filter((p) =>
-      [p.name, p.project_key, p.description, p.website_url]
+      [p.name, p.project_key, p.description, p.website_url, p.site_page_url, p.github_url]
         .join(' ')
         .toLowerCase()
         .includes(q),
@@ -197,6 +199,58 @@ export function ProjectsSection({ projects, onSaveProject }: ProjectsSectionProp
               onChange={(e) => setDraft({ ...itemDraft, website_url: e.target.value })}
               placeholder="https://uaserver.pp.ua/..."
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">Сторінка на сайті (URL)</span>
+              {itemDraft.site_page_url && (
+                <a
+                  href={itemDraft.site_page_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline"
+                >
+                  <span>Відкрити</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+            <input
+              type="url"
+              value={itemDraft.site_page_url}
+              onChange={(e) => setDraft({ ...itemDraft, site_page_url: e.target.value })}
+              placeholder="https://uaserver.pp.ua/product/..."
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-700">GitHub (репозиторій або URL)</span>
+              {itemDraft.github_url && (
+                <a
+                  href={
+                    itemDraft.github_url.startsWith('http')
+                      ? itemDraft.github_url
+                      : `https://github.com/${itemDraft.github_url.replace(/^\/+/, '')}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline"
+                >
+                  <span>Відкрити</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+            <input
+              type="text"
+              value={itemDraft.github_url}
+              onChange={(e) => setDraft({ ...itemDraft, github_url: e.target.value })}
+              placeholder="portallcomua/ua-project-manager або https://github.com/..."
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
             />
           </label>
 

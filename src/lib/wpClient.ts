@@ -1,8 +1,10 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   AdItem,
+  CloudAgentPendingApproval,
   CloudAgentSite,
   CloudAgentTaskItem,
+  CloudAgentTaskLog,
   ContactListItem,
   EmailTemplateItem,
   MailingCampaignItem,
@@ -366,6 +368,8 @@ function mergeProjects(serverRows: Array<Record<string, unknown>> | undefined, l
       status: (String(row.status ?? 'active') as ProjectItem['status']),
       version: String(row.version ?? '1.0.0'),
       website_url: String(row.website_url ?? ''),
+      site_page_url: String(row.site_page_url ?? row.product_page_url ?? prev?.site_page_url ?? ''),
+      github_url: String(row.github_url ?? row.github_repository ?? prev?.github_url ?? ''),
       wporg_url: String(row.wporg_url ?? ''),
       price: String(row.price ?? prev?.price ?? ''),
       support_email: String(row.support_email ?? prev?.support_email ?? ''),
@@ -520,6 +524,10 @@ function mergeAds(serverRows: Array<Record<string, unknown>> | undefined, localR
       advertiser_id: Number(row.advertiser_id ?? 0),
       advertiser_name: String(row.advertiser_name ?? ''),
       advertiser_email: String(row.advertiser_email ?? ''),
+      advertiser_website: String(row.advertiser_website ?? prev?.advertiser_website ?? ''),
+      project_ids: Array.isArray(row.project_ids)
+        ? row.project_ids.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0)
+        : (prev?.project_ids ?? []),
       target_url: String(row.target_url ?? ''),
       banner_image: String(row.banner_image ?? ''),
       banner_html: String(row.banner_html ?? ''),
@@ -760,6 +768,10 @@ export async function runFullSync(
         status: p.status,
         version: p.version,
         website_url: p.website_url,
+        site_page_url: p.site_page_url,
+        product_page_url: p.site_page_url,
+        github_url: p.github_url,
+        github_repository: p.github_url,
         wporg_url: p.wporg_url,
         price: p.price,
         support_email: p.support_email,
@@ -783,8 +795,11 @@ export async function runFullSync(
       advertising: dirtyAds.map((a) => ({
         server_id: a.id,
         id: a.id,
+        advertiser_id: a.advertiser_id,
         advertiser_name: a.advertiser_name,
         advertiser_email: a.advertiser_email,
+        advertiser_website: a.advertiser_website ?? '',
+        project_ids: Array.isArray(a.project_ids) ? a.project_ids : [],
         target_url: a.target_url,
         banner_image: a.banner_image,
         banner_html: a.banner_html,
@@ -1009,12 +1024,18 @@ export async function pollMailingProgress(
 
 interface RawCloudAgentTask {
   id?: number;
-  progress_note?: string;
-  pending_approval?: { child_task_id?: number; action?: string; action_label?: string; site?: string; params?: Record<string, unknown> };
   prompt?: string;
   client_uuid?: string;
   site_id?: string;
   status?: string;
+  progress_note?: string | null;
+  provider?: string;
+  model?: string;
+  tool_ok?: number;
+  tool_failed?: number;
+  total_tokens?: number;
+  backups_count?: number;
+  pending_approval?: CloudAgentPendingApproval | null;
   result?: string | null;
   error?: string | null;
   attempts?: number;
@@ -1075,35 +1096,53 @@ export async function fetchCloudAgentTasks(creds: WpCredentials): Promise<CloudA
     siteId: String(row.site_id ?? 'main'),
     siteLabel: String(row.site_id ?? 'main'),
     status: (String(row.status ?? 'pending') as CloudAgentTaskItem['status']),
+    progressNote: row.progress_note ? String(row.progress_note) : '',
+    provider: row.provider ? String(row.provider) : '',
+    model: row.model ? String(row.model) : '',
+    toolOk: Number(row.tool_ok ?? 0),
+    toolFailed: Number(row.tool_failed ?? 0),
+    totalTokens: Number(row.total_tokens ?? 0),
+    backupsCount: Number(row.backups_count ?? 0),
+    pendingApproval: row.pending_approval ?? null,
     result: String(row.result ?? ''),
     error: String(row.error ?? ''),
     attempts: Number(row.attempts ?? 0),
-    progressNote: String(row.progress_note ?? ''),
-    pendingApproval: row.pending_approval ? {
-      childTaskId: Number(row.pending_approval.child_task_id ?? 0),
-      action: String(row.pending_approval.action ?? ''),
-      actionLabel: String(row.pending_approval.action_label ?? ''),
-      site: String(row.pending_approval.site ?? ''),
-      params: row.pending_approval.params ?? {},
-    } : undefined,
     createdAt: String(row.created_at ?? ''),
     updatedAt: String(row.updated_at ?? ''),
   }));
 }
 
-
-export async function resolveCloudAgentTaskApproval(
+export async function fetchCloudAgentTaskLog(
   creds: WpCredentials,
-  taskId: number,
-  decision: 'approve' | 'reject',
-): Promise<void> {
-  const res = await wpRequest<{ ok?: boolean }>(
+  serverId: number,
+): Promise<CloudAgentTaskLog> {
+  const res = await wpRequest<CloudAgentTaskLog>(
     creds,
-    `/wp-json/uapm-cloud-agent/v1/ai/tasks/${taskId}/${decision}`,
+    `/wp-json/uapm-cloud-agent/v1/ai/tasks/${serverId}/log`,
+    'GET',
+  );
+  if (!res.ok || !res.data) {
+    throw new Error(res.errorText || 'Не вдалося завантажити журнал кроків завдання.');
+  }
+  return res.data;
+}
+
+export async function resolveCloudAgentApproval(
+  creds: WpCredentials,
+  serverId: number,
+  approve: boolean,
+): Promise<{ ok: boolean; status: string }> {
+  const actionPath = approve ? 'approve' : 'reject';
+  const res = await wpRequest<{ ok?: boolean; status?: string; message?: string }>(
+    creds,
+    `/wp-json/uapm-cloud-agent/v1/ai/tasks/${serverId}/${actionPath}`,
     'POST',
     {},
   );
   if (!res.ok || !res.data?.ok) {
-    throw new Error(res.errorText || 'Не вдалося обробити підтвердження UA Cloud Agent AI.');
+    throw new Error(res.errorText || res.data?.message || 'Не вдалося обробити підтвердження завдання.');
   }
+  return { ok: true, status: String(res.data.status ?? (approve ? 'approved' : 'rejected')) };
 }
+
+

@@ -1,8 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Bot, Check, ChevronDown, ChevronUp, Circle, Plus, RefreshCw, Search, Trash2, WifiOff } from 'lucide-react';
-import type { CloudAgentSite, CloudAgentTaskItem, ProjectItem, TaskItem, TaskPriority, TaskStatus, WpCredentials } from '../../types/uapm';
+import { Bot, Check, ChevronDown, ChevronUp, Circle, Plus, RefreshCw, Search, ShieldCheck, ShieldX, Trash2, WifiOff } from 'lucide-react';
+import type { CloudAgentSite, CloudAgentTaskItem, CloudAgentTaskLog, ProjectItem, TaskItem, TaskPriority, TaskStatus, WpCredentials } from '../../types/uapm';
 import { generateUuid } from '../../lib/storage';
-import { resolveCloudAgentTaskApproval } from '../../lib/wpClient';
+import { fetchCloudAgentTaskLog, resolveCloudAgentApproval } from '../../lib/wpClient';
 
 interface TasksSectionProps {
   tasks: TaskItem[];
@@ -22,10 +22,15 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
   const [quickProjectId, setQuickProjectId] = useState<number>(0);
   const [expandedUuid, setExpandedUuid] = useState<string | null>(null);
   const [draft, setDraft] = useState<TaskItem | null>(null);
-  const [approvalBusy, setApprovalBusy] = useState<number | null>(null);
 
   const [cloudNote, setCloudNote] = useState('');
   const [cloudSiteId, setCloudSiteId] = useState('main');
+  const [openLogId, setOpenLogId] = useState<string | null>(null);
+  const [taskLogs, setTaskLogs] = useState<Record<string, CloudAgentTaskLog>>({});
+  const [loadingLogId, setLoadingLogId] = useState<string | null>(null);
+  const [logErrors, setLogErrors] = useState<Record<string, string>>({});
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+
   const addCloudNote = (event: FormEvent) => {
     event.preventDefault();
     const prompt = cloudNote.trim();
@@ -56,6 +61,60 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
       error: '',
       updatedAt: new Date().toISOString(),
     });
+  };
+
+  const loadTaskLog = async (task: CloudAgentTaskItem) => {
+    if (!task.serverId || !credentials || !isOnline) return;
+    setLoadingLogId(task.localId);
+    setLogErrors((prev) => ({ ...prev, [task.localId]: '' }));
+    try {
+      const log = await fetchCloudAgentTaskLog(credentials, task.serverId);
+      setTaskLogs((prev) => ({ ...prev, [task.localId]: log }));
+    } catch (err) {
+      setLogErrors((prev) => ({
+        ...prev,
+        [task.localId]: err instanceof Error ? err.message : 'Не вдалося завантажити кроки.',
+      }));
+    } finally {
+      setLoadingLogId(null);
+    }
+  };
+
+  const toggleCloudLog = (task: CloudAgentTaskItem) => {
+    if (openLogId === task.localId) {
+      setOpenLogId(null);
+      return;
+    }
+    setOpenLogId(task.localId);
+    if (task.serverId && credentials && isOnline) {
+      void loadTaskLog(task);
+    }
+  };
+
+  const handleApproval = async (task: CloudAgentTaskItem, approve: boolean) => {
+    if (!task.serverId || !credentials || !isOnline || approvingId) return;
+    setApprovingId(task.localId);
+    setLogErrors((prev) => ({ ...prev, [task.localId]: '' }));
+    try {
+      await resolveCloudAgentApproval(credentials, task.serverId, approve);
+      onSaveCloudAgentTask({
+        ...task,
+        status: approve ? 'processing' : 'rejected',
+        progressNote: approve ? 'Підтверджено користувачем, продовжую виконання…' : 'Відхилено користувачем',
+        pendingApproval: null,
+        updatedAt: new Date().toISOString(),
+      });
+      if (openLogId === task.localId) {
+        void loadTaskLog(task);
+      }
+    } catch (err) {
+      setLogErrors((prev) => ({
+        ...prev,
+        [task.localId]: err instanceof Error ? err.message : 'Помилка підтвердження.',
+      }));
+    } finally {
+      setApprovingId(null);
+    }
   };
 
   const projectNames = useMemo(() => {
@@ -100,23 +159,6 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
       dirty: true,
     });
     setQuickTitle('');
-  };
-
-  const resolveApproval = async (task: CloudAgentTaskItem, decision: 'approve' | 'reject') => {
-    if (!credentials || !task.serverId || approvalBusy !== null) return;
-    setApprovalBusy(task.serverId);
-    try {
-      await resolveCloudAgentTaskApproval(credentials, task.serverId, decision);
-      onSaveCloudAgentTask({
-        ...task,
-        status: decision === 'approve' ? 'processing' : 'rejected',
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Помилка підтвердження.');
-    } finally {
-      setApprovalBusy(null);
-    }
   };
 
   const cycleTaskStatus = (task: TaskItem) => {
@@ -180,7 +222,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white"><Bot className="h-5 w-5" /></span>
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900">UA Cloud Agent AI</h3>
-              <p className="text-xs text-slate-500">Нотатки — плани. Увімкни перемикач, щоб відправити на сервер.</p>
+              <p className="text-xs text-slate-500">Автономне виконання на сервері. Увімкни прапорець, щоб запустити.</p>
             </div>
           </div>
           <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${isOnline ? 'text-emerald-700' : 'text-amber-700'}`}>
@@ -193,7 +235,7 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
             <select value={cloudSiteId} onChange={(event) => setCloudSiteId(event.target.value)} aria-label="Сайт для AI-завдання" className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base sm:text-sm">
               {(cloudAgentSites.length ? cloudAgentSites : [{ site_id: 'main', label: 'Основний сайт', url: '', main: true, connected: true }]).map((site) => <option key={site.site_id} value={site.site_id}>{site.label}</option>)}
             </select>
-            <button type="submit" disabled={!cloudNote.trim()} className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"><Plus className="h-4 w-4" />Зберегти примітку</button>
+            <button type="submit" disabled={!cloudNote.trim()} className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"><Plus className="h-4 w-4" />Зберегти примітку</button>
           </div>
         </form>
         {cloudAgentTasks.length > 0 ? (
@@ -202,36 +244,149 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
               const active = task.status !== 'draft';
               const statusText: Record<CloudAgentTaskItem['status'], string> = { draft: 'Особиста примітка', queued_offline: 'Очікує інтернету', submitting: 'Відправлення…', pending: 'У серверній черзі', processing: 'Виконується', awaiting_approval: 'Потрібне підтвердження', completed: 'Завершено', failed: 'Помилка', rejected: 'Відхилено' };
               const dotClass = task.status === 'completed' ? 'bg-emerald-500' : task.status === 'failed' || task.status === 'rejected' ? 'bg-rose-500' : task.status === 'processing' ? 'bg-blue-500 animate-pulse' : task.status === 'awaiting_approval' ? 'bg-amber-500' : active ? 'bg-amber-500' : 'bg-slate-300';
+              const isLogOpen = openLogId === task.localId;
+              const detailedLog = taskLogs[task.localId];
+              const canViewLog = Boolean(task.serverId || task.result);
               return (
                 <article key={task.localId} className="space-y-2 p-3.5">
                   <div className="flex items-start gap-3">
-                    <label className="mt-0.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50" title="Активувати серверне завдання">
+                    <label className="mt-0.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 cursor-pointer" title="Активувати серверне завдання">
                       <input type="checkbox" checked={active} disabled={Boolean(task.serverId) || task.status === 'submitting'} onChange={(event) => activateCloudNote(task, event.target.checked)} className="h-5 w-5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600" />
                     </label>
                     <div className="min-w-0 flex-1">
-                      <p className="whitespace-pre-wrap break-words text-sm font-semibold text-slate-900">{task.prompt}</p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                        <span>{task.siteLabel || task.siteId}</span><span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1.5"><span className={`h-2.5 w-2.5 rounded-full ${dotClass}`} />{statusText[task.status]}</span>
-                        {task.serverId ? <span>#{task.serverId}</span> : null}
+                      <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm font-semibold text-slate-900">{task.prompt}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                        <span>{task.siteLabel || task.siteId}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700"><span className={`h-2.5 w-2.5 rounded-full ${dotClass}`} />{statusText[task.status]}</span>
+                        {task.serverId ? <span className="font-mono">#{task.serverId}</span> : null}
+                        {task.provider ? <span className="font-mono text-[11px] text-slate-400">{task.provider}</span> : null}
+                        {task.totalTokens ? <span className="font-mono text-[11px] text-slate-400">{task.totalTokens} tok</span> : null}
                       </div>
+                      {task.progressNote ? (
+                        <p className="mt-1 text-xs text-slate-600 line-clamp-2">{task.progressNote}</p>
+                      ) : null}
                     </div>
-                    {task.status === 'failed' && !task.serverId ? <button type="button" onClick={() => activateCloudNote(task, true)} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50"><RefreshCw className="h-3.5 w-3.5" />Повторити</button> : null}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {task.status === 'failed' && !task.serverId ? (
+                        <button type="button" onClick={() => activateCloudNote(task, true)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer"><RefreshCw className="h-3.5 w-3.5" />Повторити</button>
+                      ) : null}
+                      {canViewLog ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleCloudLog(task)}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <span>{isLogOpen ? 'Сховати' : 'Переглянути'}</span>
+                          {isLogOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                  {task.progressNote ? <p className="text-xs text-blue-700">{task.progressNote}</p> : null}
-                  {task.pendingApproval ? (
-                    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-                      <p className="text-xs font-semibold text-amber-900">Потрібне підтвердження: {task.pendingApproval.actionLabel || task.pendingApproval.action}</p>
-                      <p className="break-all text-xs text-amber-800">Сайт: {task.pendingApproval.site}</p>
-                      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs text-amber-900">{JSON.stringify(task.pendingApproval.params, null, 2)}</pre>
-                      <div className="flex gap-2">
-                        <button type="button" disabled={approvalBusy !== null} onClick={() => void resolveApproval(task, 'approve')} className="min-h-10 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50">{approvalBusy === task.serverId ? 'Обробка…' : 'Підтвердити'}</button>
-                        <button type="button" disabled={approvalBusy !== null} onClick={() => void resolveApproval(task, 'reject')} className="min-h-10 rounded-lg border border-rose-300 bg-white px-3 text-xs font-semibold text-rose-700 disabled:opacity-50">Відхилити</button>
+
+                  {/* Inline Approval Controls when server waits for confirmation */}
+                  {task.status === 'awaiting_approval' && task.pendingApproval ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3 space-y-2">
+                      <div className="text-xs font-semibold text-amber-900">
+                        Очікує підтвердження: <span className="font-mono">{task.pendingApproval.action_label || task.pendingApproval.action}</span>
                       </div>
+                      <pre className="max-h-24 overflow-auto rounded-lg bg-white/80 p-2 text-[11px] text-slate-700">
+                        {JSON.stringify(task.pendingApproval.params, null, 2)}
+                      </pre>
+                      {isOnline && credentials ? (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={approvingId === task.localId}
+                            onClick={() => void handleApproval(task, true)}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />Підтвердити
+                          </button>
+                          <button
+                            type="button"
+                            disabled={approvingId === task.localId}
+                            onClick={() => void handleApproval(task, false)}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-rose-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            <ShieldX className="h-3.5 w-3.5" />Відхилити
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-amber-800">Підключіться до інтернету, щоб підтвердити або відхилити дію.</p>
+                      )}
                     </div>
                   ) : null}
+
                   {task.error ? <p className="break-words rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{task.error}</p> : null}
-                  {task.result ? <details className="rounded-lg bg-slate-50 p-3"><summary className="cursor-pointer text-xs font-semibold text-slate-700">Переглянути звіт / результат</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700">{task.result}</pre></details> : null}
+
+                  {isLogOpen ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <div className="flex flex-wrap items-center gap-2 font-mono">
+                          <span>Повний запит та кроки</span>
+                          {detailedLog?.model ? <span>· {detailedLog.provider}/{detailedLog.model}</span> : null}
+                          {detailedLog ? <span>· OK:{detailedLog.tool_ok} Err:{detailedLog.tool_failed}</span> : null}
+                        </div>
+                        {task.serverId && isOnline && credentials ? (
+                          <button
+                            type="button"
+                            onClick={() => void loadTaskLog(task)}
+                            disabled={loadingLogId === task.localId}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${loadingLogId === task.localId ? 'animate-spin' : ''}`} />
+                            Оновити лог
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <p className="whitespace-pre-wrap break-words rounded-lg bg-white p-2.5 text-xs text-slate-800 border border-slate-200/80">
+                        {task.prompt}
+                      </p>
+
+                      {logErrors[task.localId] ? (
+                        <p className="text-xs text-rose-700">{logErrors[task.localId]}</p>
+                      ) : null}
+
+                      {detailedLog && detailedLog.backups.length > 0 ? (
+                        <div className="rounded-lg border border-slate-200 bg-white p-2.5 text-[11px] text-slate-700">
+                          <div className="font-semibold text-slate-800 mb-1">Створені резервні копії ({detailedLog.backups.length}):</div>
+                          <ul className="space-y-0.5 font-mono">
+                            {detailedLog.backups.map((bk, idx) => (
+                              <li key={idx} className="truncate">{bk.path || bk.backup_file}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      {detailedLog && detailedLog.steps.length > 0 ? (
+                        <div className="max-h-64 overflow-auto space-y-1.5">
+                          {detailedLog.steps.map((step, idx) => (
+                            <div key={idx} className="rounded-lg border border-slate-200 bg-white p-2 text-[11px]">
+                              <div className="font-mono font-semibold text-slate-700 mb-0.5">
+                                {step.kind === 'call' ? `Виклик: ${step.name || 'tool'}` : step.kind === 'result' ? 'Результат інструмента' : 'Агент'}
+                              </div>
+                              <pre className="overflow-x-auto whitespace-pre-wrap break-words text-slate-600">
+                                {typeof step.data === 'string' ? step.data : JSON.stringify(step.data, null, 2)}
+                              </pre>
+                            </div>
+                          ))}
+                        </div>
+                      ) : loadingLogId === task.localId ? (
+                        <p className="text-xs text-slate-500">Завантаження кроків агента…</p>
+                      ) : null}
+
+                      {(detailedLog?.result || task.result) ? (
+                        <div className="rounded-lg border border-emerald-200 bg-white p-2.5">
+                          <div className="text-[11px] font-semibold text-emerald-800 mb-1">Підсумковий звіт:</div>
+                          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-700">
+                            {detailedLog?.result || task.result}
+                          </pre>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </article>
               );
             })}
@@ -334,7 +489,6 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
           {filtered.map((task) => {
             const done = task.status === 'completed';
             const isOpen = expandedUuid === task.uuid && draft !== null;
-            const excerpt = (task.description || task.notes || task.executor || '').trim();
             return (
               <div key={task.uuid}>
                 <div className="flex items-start gap-2.5 px-3.5 py-3.5">
@@ -367,7 +521,6 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
                       >
                         {task.title}
                       </div>
-                      {excerpt ? <p className="line-clamp-2 break-words text-xs text-slate-500">{excerpt}</p> : null}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 tabular-nums">
                         <span>{projectNames.get(task.project_id) || 'Загальне'}</span>
                         <span aria-hidden="true">·</span>
@@ -393,14 +546,11 @@ export function TasksSection({ tasks, projects, onSaveTask, cloudAgentTasks, clo
                       </div>
                     </div>
 
-                    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-blue-700">
-                      {isOpen ? 'Згорнути' : 'Переглянути'}
-                      {isOpen ? (
-                        <ChevronUp className="h-5 w-5 text-slate-500" aria-hidden="true" />
-                      ) : (
-                        <ChevronDown className="h-5 w-5 text-slate-400" aria-hidden="true" />
-                      )}
-                    </span>
+                    {isOpen ? (
+                      <ChevronUp className="h-5 w-5 text-slate-500 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-5 w-5 text-slate-400 shrink-0" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
 

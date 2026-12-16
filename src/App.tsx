@@ -89,9 +89,11 @@ export function App() {
           headers: { Accept: 'application/vnd.github+json' },
         });
         if (!response.ok) return;
-        const release = await response.json() as { name?: string; assets?: Array<{ name?: string; browser_download_url?: string }> };
+        const release = await response.json() as { name?: string; assets?: Array<{ name?: string; size?: number; browser_download_url?: string }> };
         const match = String(release.name ?? '').match(/(\d+\.\d+\.\d+)/);
-        const apk = release.assets?.find((asset) => /\.apk$/i.test(String(asset.name ?? '')));
+        const apk = release.assets?.find(
+          (asset) => /\.apk$/i.test(String(asset.name ?? '')) && Number(asset.size ?? 0) > 500000,
+        );
         if (!active || !match || !apk?.browser_download_url) return;
         if (compareAppVersions(match[1], APP_VERSION) > 0) {
           setAppUpdate({ version: match[1], downloadUrl: apk.browser_download_url });
@@ -386,10 +388,11 @@ export function App() {
 
   const handleSaveAd = (ad: AdItem) => {
     commitData((prev) => {
-      const exists = prev.advertising.some((item) => item.localId === ad.localId || (ad.id && item.id === ad.id));
-      return { ...prev, advertising: exists
-        ? prev.advertising.map((item) => item.localId === ad.localId || (ad.id && item.id === ad.id) ? ad : item)
-        : [ad, ...prev.advertising] };
+      const exists = prev.advertising.some((a) => a.localId === ad.localId);
+      const nextAds = exists
+        ? prev.advertising.map((a) => (a.localId === ad.localId ? ad : a))
+        : [ad, ...prev.advertising];
+      return { ...prev, advertising: nextAds };
     });
     scheduleAutoSync();
   };
@@ -521,8 +524,9 @@ export function App() {
     (c) => c.status === 'running' || c.status === 'queued',
   ).length;
 
+  const activeAdsCount = data.advertising.filter((a) => a.status === 'active').length;
   const projectsDirty = data.projects.filter((p) => p.dirty).length;
-  const advertisingDirty = data.advertising.filter((ad) => ad.dirty).length;
+  const adsDirty = data.advertising.filter((a) => a.dirty).length;
   const paymentsDirty =
     data.payBoxServices.filter((s) => s.dirty).length +
     data.payments.filter((p) => p.dirty).length;
@@ -548,8 +552,8 @@ export function App() {
     {
       id: 'advertising',
       title: 'Реклама',
-      subtitle: `${data.advertising.length} блоків`,
-      dirtyCount: advertisingDirty,
+      subtitle: `${data.advertising.length} блоків · активних: ${activeAdsCount}`,
+      dirtyCount: adsDirty,
       icon: Megaphone,
     },
     {
@@ -756,7 +760,7 @@ export function App() {
               )}
             </section>
 
-            {/* 5 Vertical Accordion Sections: Проєкти, Реклама, Оплати, Розсилки, Завдання */}
+            {/* 4 Vertical Accordion Sections: Проєкти, Оплати, Розсилки, Завдання */}
             <div className="space-y-3">
               {ACCORDIONS.map((item) => {
                 const Icon = item.icon;
@@ -827,7 +831,11 @@ export function App() {
                         )}
 
                         {item.id === 'advertising' && (
-                          <AdvertisingSection ads={data.advertising} onSaveAd={handleSaveAd} />
+                          <AdvertisingSection
+                            ads={data.advertising}
+                            projects={data.projects}
+                            onSaveAd={handleSaveAd}
+                          />
                         )}
 
                         {item.id === 'payments' && (
