@@ -68,14 +68,7 @@ jobs:
           }
           JAVA
           mkdir -p android/app/src/main/res/xml
-          cat > android/app/src/main/res/xml/file_paths.xml <<'XML'
-<?xml version="1.0" encoding="utf-8"?>
-<paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <cache-path name="updates" path="updates/" />
-    <files-path name="files" path="." />
-    <external-files-path name="my_images" path="." />
-</paths>
-XML
+          node -e 'require("fs").writeFileSync("android/app/src/main/res/xml/file_paths.xml", ["<?xml version=\"1.0\" encoding=\"utf-8\"?>","<paths xmlns:android=\"http://schemas.android.com/apk/res/android\">","    <cache-path name=\"updates\" path=\"updates/\" />","    <files-path name=\"files\" path=\".\" />","    <external-files-path name=\"my_images\" path=\".\" />","</paths>",""].join("\n"));'
           if ! grep -q "REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml; then
             sed -i '/<application/i\    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' android/app/src/main/AndroidManifest.xml
           fi
@@ -104,7 +97,7 @@ XML
             gh release create signing-key-v1 android/app/uapm-debug.keystore \
               --prerelease \
               --title "Signing Keystore (Permanent)" \
-              --notes "Постійний ключ підпису APK для оновлень без видалення додатка."
+              --notes "РџРѕСЃС‚С–Р№РЅРёР№ РєР»СЋС‡ РїС–РґРїРёСЃСѓ APK РґР»СЏ РѕРЅРѕРІР»РµРЅСЊ Р±РµР· РІРёРґР°Р»РµРЅРЅСЏ РґРѕРґР°С‚РєР°."
           fi
           cp android/app/uapm-debug.keystore ~/.android/debug.keystore
           export VITE_APP_VERSION=$(node -p "require('./package.json').version")
@@ -147,11 +140,11 @@ XML
             gh release upload apk-latest UA-Project-Manager.apk app-version.txt --clobber
             gh release edit apk-latest \
               --title "UA Project Manager v$APP_VERSION" \
-              --notes "Версія $APP_VERSION. APK для оновлення або встановлення UA Project Manager." \
+              --notes "Р’РµСЂСЃС–СЏ $APP_VERSION. APK РґР»СЏ РѕРЅРѕРІР»РµРЅРЅСЏ Р°Р±Рѕ РІСЃС‚Р°РЅРѕРІР»РµРЅРЅСЏ UA Project Manager." \
               --latest
           else
             gh release create apk-latest UA-Project-Manager.apk app-version.txt \
               --title "UA Project Manager v$APP_VERSION" \
-              --notes "Версія $APP_VERSION. APK для оновлення або встановлення UA Project Manager." \
+              --notes "Р’РµСЂСЃС–СЏ $APP_VERSION. APK РґР»СЏ РѕРЅРѕРІР»РµРЅРЅСЏ Р°Р±Рѕ РІСЃС‚Р°РЅРѕРІР»РµРЅРЅСЏ UA Project Manager." \
               --latest
           fi
