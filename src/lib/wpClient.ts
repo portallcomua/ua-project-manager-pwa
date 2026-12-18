@@ -735,7 +735,14 @@ function mergeCallRecords(serverRows: Array<Record<string, unknown>> | undefined
     const local = localByUuid.get(uuid);
     const serverRevision = Number(row.revision ?? 1);
     if (local?.dirty && local.revision > serverRevision) {
-      merged.set(uuid, local);
+      // Older app data predates reminder_date; preserve the server's value
+      // instead of accidentally clearing a reminder during an unrelated edit.
+      merged.set(uuid, {
+        ...local,
+        reminder_date: typeof local.reminder_date === 'string'
+          ? local.reminder_date
+          : String(row.reminder_date ?? ''),
+      });
       localByUuid.delete(uuid);
       continue;
     }
