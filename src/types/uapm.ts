@@ -163,6 +163,7 @@ export interface CallRecordItem {
   done: boolean;
   last_call: string;
   next_call: string;
+  reminder_date: string;
   deleted_at?: string | null;
   updated_at: string;
   dirty?: boolean;
