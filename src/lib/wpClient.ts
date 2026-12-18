@@ -1,6 +1,7 @@
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type {
   AdItem,
+  CallRecordItem,
   CloudAgentPendingApproval,
   CloudAgentSite,
   CloudAgentTaskItem,
@@ -327,6 +328,7 @@ interface RawMobileSnapshot {
   projects?: Array<Record<string, unknown>>;
   tasks?: Array<Record<string, unknown>>;
   advertising?: Array<Record<string, unknown>>;
+  call_records?: Array<Record<string, unknown>>;
   payments?: Array<Record<string, unknown>>;
   paybox_services?: Array<Record<string, unknown>>;
   paybox_settings?: Record<string, unknown>;
@@ -722,6 +724,54 @@ function mergeCampaigns(
   return merged;
 }
 
+function mergeCallRecords(serverRows: Array<Record<string, unknown>> | undefined, localRows: CallRecordItem[]): CallRecordItem[] {
+  if (!Array.isArray(serverRows)) return localRows;
+  const localByUuid = new Map(localRows.map((row) => [row.client_uuid, row]));
+  const merged = new Map<string, CallRecordItem>();
+  for (const row of serverRows) {
+    const id = Number(row.id ?? 0) || undefined;
+    const uuid = String(row.client_uuid ?? '') || (id ? `server-call-${id}` : '');
+    if (!uuid) continue;
+    const local = localByUuid.get(uuid);
+    const serverRevision = Number(row.revision ?? 1);
+    if (local?.dirty && local.revision > serverRevision) {
+      merged.set(uuid, local);
+      localByUuid.delete(uuid);
+      continue;
+    }
+    merged.set(uuid, {
+      localId: local?.localId || `srv-call-${id ?? uuid}`,
+      id,
+      client_uuid: uuid,
+      revision: serverRevision,
+      domain: String(row.domain ?? ''),
+      country: String(row.country ?? ''),
+      site_type: String(row.site_type ?? ''),
+      email: String(row.email ?? ''),
+      phone: String(row.phone ?? ''),
+      viber: String(row.viber ?? ''),
+      telegram: String(row.telegram ?? ''),
+      whatsapp: String(row.whatsapp ?? ''),
+      socials: String(row.socials ?? ''),
+      comments: String(row.comments ?? ''),
+      project_id: Number(row.project_id ?? 0),
+      advertiser_id: Number(row.advertiser_id ?? 0),
+      call_status: (String(row.call_status ?? 'not_called') as CallRecordItem['call_status']),
+      done: Boolean(Number(row.done ?? 0)),
+      last_call: String(row.last_call ?? ''),
+      next_call: String(row.next_call ?? ''),
+      deleted_at: row.deleted_at ? String(row.deleted_at) : null,
+      updated_at: String(row.updated_at ?? ''),
+      dirty: false,
+    });
+    localByUuid.delete(uuid);
+  }
+  for (const [uuid, row] of localByUuid) if (row.dirty) merged.set(uuid, row);
+  return Array.from(merged.values())
+    .filter((row) => !row.deleted_at)
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+}
+
 export async function runFullSync(
   data: WorkspaceStoreData,
   trigger: 'auto' | 'manual' | 'initial',
@@ -740,6 +790,7 @@ export async function runFullSync(
   const dirtyPayments = data.payments.filter((p) => p.dirty);
   const dirtyServices = data.payBoxServices.filter((s) => s.dirty);
   const dirtyAds = data.advertising.filter((a) => a.dirty);
+  const dirtyCallRecords = data.callRecords.filter((r) => r.dirty);
   const dirtyTasks = data.tasks.filter((t) => t.dirty);
   const dirtyTemplates = data.emailTemplates.filter((t) => t.dirty);
   const queuedMailings = data.mailingCampaigns.filter(
@@ -751,6 +802,7 @@ export async function runFullSync(
     dirtyPayments.length > 0 ||
     dirtyServices.length > 0 ||
     dirtyAds.length > 0 ||
+    dirtyCallRecords.length > 0 ||
     dirtyTasks.length > 0 ||
     dirtyTemplates.length > 0 ||
     data.payBoxSettings.dirty ||
@@ -808,6 +860,29 @@ export async function runFullSync(
         start_date: a.start_date,
         end_date: a.end_date,
         status: a.status,
+      })),
+      call_records: dirtyCallRecords.map((r) => ({
+        server_id: r.id,
+        id: r.id,
+        client_uuid: r.client_uuid,
+        revision: r.revision,
+        domain: r.domain,
+        country: r.country,
+        site_type: r.site_type,
+        email: r.email,
+        phone: r.phone,
+        viber: r.viber,
+        telegram: r.telegram,
+        whatsapp: r.whatsapp,
+        socials: r.socials,
+        comments: r.comments,
+        project_id: r.project_id,
+        advertiser_id: r.advertiser_id,
+        call_status: r.call_status,
+        done: r.done ? 1 : 0,
+        last_call: r.last_call,
+        next_call: r.next_call,
+        deleted_at: r.deleted_at ?? null,
       })),
       payments: dirtyPayments.map((p) => ({
         server_id: p.id,
@@ -904,6 +979,7 @@ export async function runFullSync(
       dirty: false,
     } as SmsAlertSettings,
     advertising: data.advertising.map((a) => ({ ...a, dirty: false })).filter((a) => Boolean(a.id)),
+    callRecords: data.callRecords,
     tasks: data.tasks.map((t) => ({ ...t, dirty: false })),
     emailTemplates: data.emailTemplates.map((t) => ({ ...t, dirty: false })).filter((t) => Boolean(t.id)),
   };
@@ -982,6 +1058,7 @@ export async function runFullSync(
     payments: mergePayments(snap.payments, clearedLocal.payments),
     payBoxServices: mergePayBoxServices(snap.paybox_services, clearedLocal.payBoxServices),
     advertising: mergeAds(snap.advertising, clearedLocal.advertising),
+    callRecords: mergeCallRecords(snap.call_records, data.callRecords),
     tasks: mergeTasks(snap.tasks, clearedLocal.tasks),
     contactLists: mergeContactLists(snap.site_lists, snap.contact_lists, data.contactLists),
     emailTemplates: mergeTemplates(snap.email_templates, clearedLocal.emailTemplates),
