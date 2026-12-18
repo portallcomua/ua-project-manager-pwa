@@ -1,6 +1,6 @@
-export type AccordionSectionId = 'projects' | 'advertising' | 'payments' | 'mailings' | 'tasks';
+export type AccordionSectionId = 'projects' | 'advertising' | 'payments' | 'mailings' | 'tasks' | 'calls';
 export type ViewMode = 'workspace' | 'settings';
-export type SectionId = 'projects' | 'payments' | 'advertising' | 'tasks' | 'mailings' | 'settings';
+export type SectionId = 'projects' | 'payments' | 'advertising' | 'tasks' | 'mailings' | 'settings' | 'calls';
 
 export interface WpCredentials {
   siteUrl: string;
@@ -137,6 +137,32 @@ export interface ContactListItem {
   sites_count?: number;
   status: string;
   updated_at: string;
+}
+
+export interface CallRecordItem {
+  localId: string;
+  id?: number;
+  client_uuid: string;
+  revision: number;
+  domain: string;
+  country: string;
+  site_type: string;
+  email: string;
+  phone: string;
+  viber: string;
+  telegram: string;
+  whatsapp: string;
+  socials: string;
+  comments: string;
+  project_id: number;
+  advertiser_id: number;
+  call_status: 'not_called' | 'no_answer' | 'talked' | 'viber' | 'messenger' | 'not_interested' | 'callback' | 'customer';
+  done: boolean;
+  last_call: string;
+  next_call: string;
+  deleted_at?: string | null;
+  updated_at: string;
+  dirty?: boolean;
 }
 
 export interface EmailTemplateItem {
@@ -285,6 +311,7 @@ export interface WorkspaceStoreData {
   payBoxSettings: PayBoxSettings;
   smsSettings: SmsAlertSettings;
   advertising: AdItem[];
+  callRecords: CallRecordItem[];
   tasks: TaskItem[];
   cloudAgentTasks: CloudAgentTaskItem[];
   cloudAgentSites: CloudAgentSite[];
