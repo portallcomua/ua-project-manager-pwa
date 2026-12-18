@@ -760,6 +760,7 @@ function mergeCallRecords(serverRows: Array<Record<string, unknown>> | undefined
       done: Boolean(Number(row.done ?? 0)),
       last_call: String(row.last_call ?? ''),
       next_call: String(row.next_call ?? ''),
+      reminder_date: String(row.reminder_date ?? ''),
       deleted_at: row.deleted_at ? String(row.deleted_at) : null,
       updated_at: String(row.updated_at ?? ''),
       dirty: false,
@@ -885,6 +886,7 @@ export async function runFullSync(
         done: r.done ? 1 : 0,
         last_call: r.last_call,
         next_call: r.next_call,
+        reminder_date: r.reminder_date,
         deleted_at: r.deleted_at ?? null,
       })),
       payments: dirtyPayments.map((p) => ({
