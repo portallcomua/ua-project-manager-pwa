@@ -1,4 +1,4 @@
-import type { AdItem, PayBoxServiceItem, ProjectItem, WorkspaceStoreData } from '../types/uapm';
+import type { AdItem, CallRecordItem, PayBoxServiceItem, ProjectItem, WorkspaceStoreData } from '../types/uapm';
 
 const DB_NAME = 'uapm_companion_store';
 const DB_VERSION = 1;
@@ -36,6 +36,7 @@ export const INITIAL_WORKSPACE_DATA: WorkspaceStoreData = {
   payBoxSettings: DEFAULT_PAYBOX_SETTINGS,
   smsSettings: DEFAULT_SMS_SETTINGS,
   advertising: [],
+  callRecords: [],
   tasks: [],
   cloudAgentTasks: [],
   cloudAgentSites: [],
@@ -144,6 +145,7 @@ function normalizeWorkspaceData(raw: Partial<WorkspaceStoreData> | null | undefi
       phones: Array.isArray(raw.smsSettings?.phones) ? raw.smsSettings.phones : [],
     },
     advertising: Array.isArray(raw.advertising) ? raw.advertising.map(normalizeAd) : [],
+    callRecords: Array.isArray(raw.callRecords) ? raw.callRecords : [],
     tasks: Array.isArray(raw.tasks) ? raw.tasks : [],
     cloudAgentTasks: Array.isArray(raw.cloudAgentTasks) ? raw.cloudAgentTasks.map((task) => task.status === 'submitting' ? { ...task, status: 'queued_offline' } : task) : [],
     cloudAgentSites: Array.isArray(raw.cloudAgentSites) ? raw.cloudAgentSites : [],
@@ -255,6 +257,7 @@ export function countPendingChanges(data: WorkspaceStoreData): number {
   if (data.payBoxSettings.dirty) count += 1;
   if (data.smsSettings.dirty) count += 1;
   count += data.advertising.filter((a) => a.dirty).length;
+  count += data.callRecords.filter((r) => r.dirty).length;
   count += data.tasks.filter((t) => t.dirty).length;
   count += data.cloudAgentTasks.filter((t) => t.status === 'queued_offline' || t.status === 'submitting').length;
   count += data.emailTemplates.filter((t) => t.dirty).length;
