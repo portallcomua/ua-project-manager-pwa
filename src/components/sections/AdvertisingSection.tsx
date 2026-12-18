@@ -13,6 +13,9 @@ const EMPTY_AD: Omit<AdItem, 'localId' | 'updated_at'> = {
   advertiser_name: '',
   advertiser_email: '',
   advertiser_website: '',
+  advertiser_phone: '',
+  advertiser_viber: '',
+  advertiser_telegram: '',
   project_ids: [],
   target_url: '',
   banner_image: '',
@@ -43,7 +46,7 @@ export function AdvertisingSection({ ads, projects, onSaveAd }: AdvertisingSecti
     const q = search.trim().toLowerCase();
     if (!q) return ads;
     return ads.filter((a) =>
-      [a.advertiser_name, a.advertiser_email, a.target_url, a.advertiser_website || '']
+      [a.advertiser_name, a.advertiser_email, a.advertiser_phone || '', a.advertiser_viber || '', a.advertiser_telegram || '', a.target_url, a.advertiser_website || '']
         .join(' ')
         .toLowerCase()
         .includes(q),
@@ -101,6 +104,9 @@ export function AdvertisingSection({ ads, projects, onSaveAd }: AdvertisingSecti
       advertiser_name: draft.advertiser_name.trim(),
       advertiser_email: draft.advertiser_email.trim(),
       advertiser_website: (draft.advertiser_website ?? '').trim(),
+      advertiser_phone: (draft.advertiser_phone ?? '').trim(),
+      advertiser_viber: (draft.advertiser_viber ?? '').trim(),
+      advertiser_telegram: (draft.advertiser_telegram ?? '').trim(),
       target_url: draft.target_url.trim(),
       banner_image: draft.banner_image.trim(),
       banner_html: draft.banner_html,
@@ -173,6 +179,21 @@ export function AdvertisingSection({ ads, projects, onSaveAd }: AdvertisingSecti
               placeholder="https://example.com"
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 focus:border-blue-700 focus:outline-none min-h-[44px]"
             />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Телефон рекламодавця</span>
+            <input type="tel" value={itemDraft.advertiser_phone ?? ''} onChange={(e) => setDraft({ ...itemDraft, advertiser_phone: e.target.value })} placeholder="+380…" className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 min-h-[44px]" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Viber</span>
+            <input type="text" value={itemDraft.advertiser_viber ?? ''} onChange={(e) => setDraft({ ...itemDraft, advertiser_viber: e.target.value })} placeholder="Номер або посилання" className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 min-h-[44px]" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-xs font-semibold text-slate-700">Telegram</span>
+            <input type="text" value={itemDraft.advertiser_telegram ?? ''} onChange={(e) => setDraft({ ...itemDraft, advertiser_telegram: e.target.value })} placeholder="@username або посилання" className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-slate-900 min-h-[44px]" />
           </label>
         </div>
 
