@@ -8,6 +8,7 @@ import {
   FolderKanban,
   ListTodo,
   Megaphone,
+  PhoneCall,
   RefreshCw,
   Send,
   Settings,
@@ -18,6 +19,7 @@ import {
 import type {
   AccordionSectionId,
   AdItem,
+  CallRecordItem,
   MailingCampaignItem,
   PayBoxServiceItem,
   PaymentItem,
@@ -47,6 +49,7 @@ import { AdvertisingSection } from './components/sections/AdvertisingSection';
 import { PaymentsSection } from './components/sections/PaymentsSection';
 import { MailingsSection } from './components/sections/MailingsSection';
 import { TasksSection } from './components/sections/TasksSection';
+import { CallListSection } from './components/sections/CallListSection';
 import { SettingsAndGuideSection } from './components/SettingsAndGuideSection';
 
 function compareAppVersions(left: string, right: string): number {
@@ -397,6 +400,17 @@ export function App() {
     scheduleAutoSync();
   };
 
+  const handleSaveCallRecord = (record: CallRecordItem) => {
+    commitData((prev) => {
+      const exists = prev.callRecords.some((item) => item.localId === record.localId || item.client_uuid === record.client_uuid);
+      const callRecords = exists
+        ? prev.callRecords.map((item) => item.localId === record.localId || item.client_uuid === record.client_uuid ? record : item)
+        : [record, ...prev.callRecords];
+      return { ...prev, callRecords };
+    });
+    scheduleAutoSync();
+  };
+
   const handleSavePayBoxService = (service: PayBoxServiceItem) => {
     commitData((prev) => {
       const exists = prev.payBoxServices.some((s) => s.localId === service.localId);
@@ -533,6 +547,7 @@ export function App() {
   const mailingsDirty = data.mailingCampaigns.filter(
     (c) => c.dirty || (c.status === 'queued_offline' && c.auto_launch),
   ).length;
+  const callRecordsDirty = data.callRecords.filter((r) => r.dirty).length;
   const tasksDirty = data.tasks.filter((t) => t.dirty).length + data.cloudAgentTasks.filter((t) => t.status === 'queued_offline' || t.status === 'submitting').length;
 
   const ACCORDIONS: Array<{
@@ -572,6 +587,13 @@ export function App() {
           : `Списків: ${data.contactLists.length}`,
       dirtyCount: mailingsDirty,
       icon: Send,
+    },
+    {
+      id: 'calls',
+      title: 'Обзвон',
+      subtitle: `${data.callRecords.length} контактів`,
+      dirtyCount: callRecordsDirty,
+      icon: PhoneCall,
     },
     {
       id: 'tasks',
@@ -856,6 +878,15 @@ export function App() {
                             isOnline={isOnline}
                             onQueueMailing={handleQueueMailing}
                             onRefreshProgress={() => void refreshMailingProgressNow()}
+                          />
+                        )}
+
+                        {item.id === 'calls' && (
+                          <CallListSection
+                            callRecords={data.callRecords}
+                            projects={data.projects}
+                            ads={data.advertising}
+                            onSave={handleSaveCallRecord}
                           />
                         )}
 
