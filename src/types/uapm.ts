@@ -94,6 +94,9 @@ export interface AdItem {
   advertiser_name: string;
   advertiser_email: string;
   advertiser_website?: string;
+  advertiser_phone?: string;
+  advertiser_viber?: string;
+  advertiser_telegram?: string;
   project_ids?: number[];
   target_url: string;
   banner_image: string;
