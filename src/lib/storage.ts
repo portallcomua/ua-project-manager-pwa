@@ -86,6 +86,9 @@ function normalizeAd(raw: Partial<AdItem>): AdItem {
     advertiser_name: String(raw.advertiser_name ?? ''),
     advertiser_email: String(raw.advertiser_email ?? ''),
     advertiser_website: String(raw.advertiser_website ?? ''),
+    advertiser_phone: String(raw.advertiser_phone ?? ''),
+    advertiser_viber: String(raw.advertiser_viber ?? ''),
+    advertiser_telegram: String(raw.advertiser_telegram ?? ''),
     project_ids: Array.isArray(raw.project_ids)
       ? raw.project_ids.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v > 0)
       : [],
